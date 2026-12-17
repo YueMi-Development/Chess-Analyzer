@@ -52,6 +52,7 @@ import { playMoveSound } from './utils/sound';
 export function App() {
   const engineRef = useRef<StockfishEngine | null>(null);
   const reviewAbortRef = useRef(false);
+  const pendingAutoReviewRef = useRef(false);
   const fenEvalCacheRef = useRef<
     Map<string, { cp?: number; mate?: number; bestUci?: string; lines: EngineLine[] }>
   >(new Map());
@@ -421,6 +422,14 @@ export function App() {
     setExploreLastMove(null);
     setCurrentPly(0);
     engineRef.current?.newGame();
+
+    if (parsed.moves.length > 0) {
+      if (engineStatus === 'ready') {
+        void runGameReviewFor(parsed.initialFen, parsed.moves, true);
+      } else {
+        pendingAutoReviewRef.current = true;
+      }
+    }
   };
 
   const handleImportFen = (fen: string) => {
@@ -456,89 +465,116 @@ export function App() {
     engineRef.current?.newGame();
   };
 
-  const runGameReview = async () => {
-    if (moves.length === 0 || !engineRef.current || reviewing) return;
+  const runGameReviewFor = useCallback(
+    async (
+      targetInitialFen: string,
+      targetMoves: AnalyzedMove[],
+      force = false
+    ) => {
+      if (targetMoves.length === 0 || !engineRef.current) return;
+      if (reviewing && !force) return;
 
-    reviewAbortRef.current = false;
-    setReviewing(true);
-    setExploreFen(null);
-    setExploreLastMove(null);
-    await engineRef.current.stop();
+      reviewAbortRef.current = false;
+      setReviewing(true);
+      setExploreFen(null);
+      setExploreLastMove(null);
+      await engineRef.current.stop();
 
-    const totalPositions = moves.length + 1;
-    setReviewProgress({ current: 0, total: totalPositions });
+      const totalPositions = targetMoves.length + 1;
+      setReviewProgress({ current: 0, total: totalPositions });
 
-    const evals: Array<{
-      cp?: number;
-      mate?: number;
-      bestUci?: string;
-      lines: EngineLine[];
-    }> = [];
+      const evals: Array<{
+        cp?: number;
+        mate?: number;
+        bestUci?: string;
+        lines: EngineLine[];
+      }> = [];
 
-    try {
-      // Evaluate starting position (ply 0) + every fenAfter (ply 1..N)
-      const fensToAnalyze = [initialFen, ...moves.map((m) => m.fenAfter)];
+      try {
+        // Evaluate starting position (ply 0) + every fenAfter (ply 1..N)
+        const fensToAnalyze = [
+          targetInitialFen,
+          ...targetMoves.map((m) => m.fenAfter),
+        ];
 
-      for (let i = 0; i < fensToAnalyze.length; i++) {
-        if (reviewAbortRef.current) break;
+        for (let i = 0; i < fensToAnalyze.length; i++) {
+          if (reviewAbortRef.current) break;
 
-        const lines = await engineRef.current.analyzePosition(fensToAnalyze[i], {
-          depth: reviewDepth,
-          multiPV: 1,
-        });
+          const lines = await engineRef.current.analyzePosition(fensToAnalyze[i], {
+            depth: reviewDepth,
+            multiPV: 1,
+          });
 
-        const top = lines[0];
-        evals.push({
-          cp: top?.scoreCp,
-          mate: top?.scoreMate,
-          bestUci: top?.pv[0],
-          lines,
-        });
+          const top = lines[0];
+          evals.push({
+            cp: top?.scoreCp,
+            mate: top?.scoreMate,
+            bestUci: top?.pv[0],
+            lines,
+          });
 
-        setReviewProgress({ current: i + 1, total: totalPositions });
+          setReviewProgress({ current: i + 1, total: totalPositions });
+        }
+
+        if (!reviewAbortRef.current && evals.length === fensToAnalyze.length) {
+          const updated = targetMoves.map((m, idx) => {
+            const before = evals[idx];
+            const after = evals[idx + 1];
+            const evalBefore = { cp: before.cp, mate: before.mate };
+            const evalAfter = { cp: after.cp, mate: after.mate };
+
+            let bestMoveSan: string | undefined;
+            if (before.bestUci) {
+              bestMoveSan = pvToSan(m.fenBefore, [before.bestUci], 1)[0];
+            }
+
+            const { classification, cpLoss } = classifyMove(
+              m.color,
+              m.uci,
+              before.bestUci,
+              evalBefore,
+              evalAfter,
+              m.fenAfter,
+              m.fenBefore
+            );
+
+            return {
+              ...m,
+              evalBefore,
+              evalAfter,
+              bestMoveUci: before.bestUci,
+              bestMoveSan,
+              cpLoss,
+              classification,
+              lines: after.lines,
+            };
+          });
+
+          setMoves(updated);
+        }
+      } finally {
+        setReviewing(false);
+        setReviewProgress(null);
       }
+    },
+    [reviewing, reviewDepth]
+  );
 
-      if (!reviewAbortRef.current && evals.length === fensToAnalyze.length) {
-        const updated = moves.map((m, idx) => {
-          const before = evals[idx];
-          const after = evals[idx + 1];
-          const evalBefore = { cp: before.cp, mate: before.mate };
-          const evalAfter = { cp: after.cp, mate: after.mate };
-
-          let bestMoveSan: string | undefined;
-          if (before.bestUci) {
-            bestMoveSan = pvToSan(m.fenBefore, [before.bestUci], 1)[0];
-          }
-
-          const { classification, cpLoss } = classifyMove(
-            m.color,
-            m.uci,
-            before.bestUci,
-            evalBefore,
-            evalAfter,
-            m.fenAfter,
-            m.fenBefore
-          );
-
-          return {
-            ...m,
-            evalBefore,
-            evalAfter,
-            bestMoveUci: before.bestUci,
-            bestMoveSan,
-            cpLoss,
-            classification,
-            lines: after.lines,
-          };
-        });
-
-        setMoves(updated);
-      }
-    } finally {
-      setReviewing(false);
-      setReviewProgress(null);
-    }
+  const runGameReview = () => {
+    void runGameReviewFor(initialFen, moves);
   };
+
+  useEffect(() => {
+    if (
+      pendingAutoReviewRef.current &&
+      engineStatus === 'ready' &&
+      moves.length > 0 &&
+      !reviewing
+    ) {
+      pendingAutoReviewRef.current = false;
+      void runGameReviewFor(initialFen, moves, true);
+    }
+  }, [engineStatus, initialFen, moves, reviewing, runGameReviewFor]);
 
   const stopGameReview = () => {
     reviewAbortRef.current = true;
