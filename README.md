@@ -25,12 +25,12 @@ A 100% client-side chess game analyzer powered by **Stockfish 19 WASM**, designe
 
 | Icon | Classification | Criteria |
 | :---: | :--- | :--- |
-| <img src="public/move-classification/brilliant.svg" width="24" height="24" alt="Brilliant" /> | **Brilliant** | Best or great move (`winLoss ≤ 2%`) that makes a true legal material sacrifice (direct or en prise) while maintaining a good position (`win% ≥ 50%`) and not already crushing (`win% < 88%`). |
+| <img src="public/move-classification/brilliant.svg" width="24" height="24" alt="Brilliant" /> | **Brilliant** | Best or great move (`winLoss ≤ 2%`) that makes a true legal material sacrifice or creates a concrete material threat while maintaining a good position (`win% ≥ 50%`) and not already crushing (`win% < 88%`). |
 | <img src="public/move-classification/best.svg" width="24" height="24" alt="Best" /> | **Best** | Matches Stockfish's top recommended move (`uci === bestMoveUci`). |
 | <img src="public/move-classification/excellent.svg" width="24" height="24" alt="Excellent" /> | **Excellent** | Very strong move within `≤ 2%` win-probability loss of the best move. |
 | <img src="public/move-classification/good.svg" width="24" height="24" alt="Good" /> | **Good** | Solid move with `2% < winLoss ≤ 5%`. |
 | <img src="public/move-classification/book.svg" width="24" height="24" alt="Book" /> | **Book** | Standard opening theory move found in the built-in ECO opening book. |
-| <img src="public/move-classification/tricky.svg" width="24" height="24" alt="Tricky" /> | **Tricky** | Move between Good and Inaccuracy (`2% < winLoss ≤ 10%`) that sacrifices material or creates a concrete threat (check or attacking a non-pawn piece). |
+| <img src="public/move-classification/tricky.svg" width="24" height="24" alt="Tricky" /> | **Tricky** | Move between Good and Inaccuracy (`2% < winLoss ≤ 10%`) that sacrifices material or creates a concrete material threat (attacking an undefended or higher-value non-pawn piece; normal checks do not count). |
 | <img src="public/move-classification/inaccuracy.svg" width="24" height="24" alt="Inaccuracy" /> | **Inaccuracy** | Minor slip with `5% < winLoss ≤ 10%` (without creating a tricky threat/sacrifice). |
 | <img src="public/move-classification/mistake.svg" width="24" height="24" alt="Mistake" /> | **Mistake** | Significant error (`10% < winLoss ≤ 28%`), missing a forced checkmate while remaining ahead (`win% ≥ 50%`), or missing a free capture (`≥ 2` pawns). |
 | <img src="public/move-classification/blunder.svg" width="24" height="24" alt="Blunder" /> | **Blunder** | Severe error (`winLoss > 28%`) or missing a forced checkmate and losing the advantage (`win% < 50%`). |

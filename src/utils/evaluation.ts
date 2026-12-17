@@ -105,8 +105,8 @@ function isFreeCapture(fenBefore: string, uci: string): boolean {
 
 /**
  * Checks whether a played move (best or near-best) is Brilliant:
- * a true material sacrifice while maintaining a good position (sideWinAfter >= 50)
- * and not already completely crushing (sideWinBefore < 88).
+ * a true material sacrifice or concrete material threat while maintaining a good
+ * position (sideWinAfter >= 50) and not already completely crushing (sideWinBefore < 88).
  */
 function isTacticalBrilliant(
   fenBefore: string,
@@ -115,12 +115,13 @@ function isTacticalBrilliant(
   sideWinAfter: number
 ): boolean {
   if (sideWinBefore >= 88 || sideWinAfter < 50) return false;
-  return isMaterialSacrifice(fenBefore, uci);
+  return isTrickyMove(fenBefore, uci);
 }
 
 /**
  * Checks whether a move between Good and Inaccuracy is Tricky (!?):
- * either a material sacrifice or creates a concrete threat (check or attacking a higher-value/undefended piece).
+ * either a material sacrifice or creates a concrete material threat
+ * (attacking an undefended non-pawn piece or a higher-value piece; normal checks do not count).
  */
 function isTrickyMove(fenBefore: string, uci: string): boolean {
   if (isMaterialSacrifice(fenBefore, uci)) return true;
@@ -132,17 +133,33 @@ function isTrickyMove(fenBefore: string, uci: string): boolean {
     const move = chess.move({ from, to, promotion });
     if (!move) return false;
 
-    if (move.san.includes('+')) return true;
+    const attackerVal = PIECE_VALUES[move.piece] ?? 0;
 
-    // Check if the moved piece now threatens a valuable opponent piece (N/B/R/Q)
+    // Check if the moved piece now threatens a valuable or undefended opponent piece (N/B/R/Q)
     const parts = chess.fen().split(' ');
-    parts[1] = move.color; // Flip turn to see what the moved piece attacks
+    parts[1] = move.color; // Flip turn to inspect captures from `to`
     const sameSideChess = new Chess(parts.join(' '));
     const threats = sameSideChess
       .moves({ square: to, verbose: true })
       .filter((m) => m.captured && m.captured !== 'p');
 
-    return threats.length > 0;
+    for (const threat of threats) {
+      const targetVal = PIECE_VALUES[threat.captured!] ?? 0;
+      if (targetVal > attackerVal) {
+        return true;
+      }
+      // Also counts if the threatened piece is undefended
+      const afterThreat = new Chess(sameSideChess.fen());
+      afterThreat.move(threat);
+      const isDefended = afterThreat
+        .moves({ verbose: true })
+        .some((m) => m.to === threat.to);
+      if (!isDefended) {
+        return true;
+      }
+    }
+
+    return false;
   } catch {
     return false;
   }
