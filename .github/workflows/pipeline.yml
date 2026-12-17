@@ -1,0 +1,154 @@
+name: CI / CD Pipeline
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags:
+      - "v*.*.*"
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag (e.g. v1.0.1) to also publish package & create GitHub Release"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  packages: write
+
+concurrency:
+  group: "pages-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build Library
+        run: npm run build:lib
+
+      - name: Build App
+        run: npm run build
+
+      - name: Upload Pages artifact
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy-pages:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  publish-package:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@yuemi-development"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set package version from tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          if [[ -n "$VERSION" ]]; then
+            npm version "$VERSION" --no-git-tag-version --allow-same-version
+          fi
+        shell: bash
+
+      - name: Build Library
+        run: npm run build:lib
+
+      - name: Publish to GitHub Packages
+        run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install & pack library tarball
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          npm ci
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          if [[ -n "$VERSION" && "$TAG" == v* ]]; then
+            npm version "$VERSION" --no-git-tag-version --allow-same-version
+          fi
+          npm run build:lib
+          npm pack
+        shell: bash
+
+      - name: Generate changelog from commits since latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: python3 .github/scripts/generate_changelog.py "$CURRENT_TAG"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          CURRENT_TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          TARBALL="$(ls -1 *.tgz | head -n 1)"
+          gh release create "$CURRENT_TAG" "$TARBALL" \
+            --title "$CURRENT_TAG" \
+            --notes-file release-notes.md
+        shell: bash
