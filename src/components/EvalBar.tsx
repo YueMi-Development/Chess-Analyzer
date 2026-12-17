@@ -4,20 +4,36 @@ import { evalToBarPercent } from '../utils/evaluation';
 interface EvalBarProps {
   scoreCp?: number;
   scoreMate?: number;
+  checkmateWinner?: 'w' | 'b';
   orientation?: 'white' | 'black';
 }
 
 export const EvalBar: React.FC<EvalBarProps> = ({
   scoreCp,
   scoreMate,
+  checkmateWinner,
   orientation = 'white',
 }) => {
-  const whitePercent = evalToBarPercent(scoreCp, scoreMate);
+  const whitePercent =
+    checkmateWinner === 'w'
+      ? 100
+      : checkmateWinner === 'b'
+        ? 0
+        : evalToBarPercent(scoreCp, scoreMate);
+
   const isWhiteAdvantage =
-    scoreMate !== undefined ? scoreMate > 0 : (scoreCp ?? 0) >= 0;
+    checkmateWinner !== undefined
+      ? checkmateWinner === 'w'
+      : scoreMate !== undefined
+        ? scoreMate > 0
+        : (scoreCp ?? 0) >= 0;
 
   let label = '0.0';
-  if (scoreMate !== undefined) {
+  if (checkmateWinner === 'w') {
+    label = '1';
+  } else if (checkmateWinner === 'b') {
+    label = '0';
+  } else if (scoreMate !== undefined) {
     label = `M${Math.abs(scoreMate)}`;
   } else if (scoreCp !== undefined) {
     label = (Math.abs(scoreCp) / 100).toFixed(1);
@@ -30,7 +46,11 @@ export const EvalBar: React.FC<EvalBarProps> = ({
   return (
     <div
       className="relative flex h-full w-7 shrink-0 flex-col overflow-hidden rounded-md border border-zinc-700/80 bg-[#262522] shadow-inner select-none"
-      title={`Evaluation: ${scoreMate !== undefined ? (scoreMate > 0 ? '+' : '-') + 'M' + Math.abs(scoreMate) : ((scoreCp ?? 0) / 100).toFixed(2)}`}
+      title={
+        checkmateWinner
+          ? `Checkmate (${checkmateWinner === 'w' ? '1-0' : '0-1'})`
+          : `Evaluation: ${scoreMate !== undefined ? (scoreMate > 0 ? '+' : '-') + 'M' + Math.abs(scoreMate) : ((scoreCp ?? 0) / 100).toFixed(2)}`
+      }
     >
       <div
         className="absolute inset-x-0 bg-[#f0f0f0] transition-all duration-300 ease-out"

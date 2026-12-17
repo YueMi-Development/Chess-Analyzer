@@ -665,6 +665,18 @@ export function App() {
     [moves]
   );
 
+  const checkmateWinner = useMemo((): 'w' | 'b' | undefined => {
+    try {
+      const c = new Chess(activeFen);
+      if (c.isCheckmate()) {
+        return c.turn() === 'w' ? 'b' : 'w';
+      }
+    } catch {
+      // Ignore invalid FEN
+    }
+    return undefined;
+  }, [activeFen]);
+
   // Determine which eval to show in EvalBar
   const displayedEval = useMemo(() => {
     // Keep eval bar stable at 50% (0.0) on move 0 from the standard starting position
@@ -869,6 +881,7 @@ export function App() {
               <EvalBar
                 scoreCp={displayedEval.cp}
                 scoreMate={displayedEval.mate}
+                checkmateWinner={checkmateWinner}
                 orientation={orientation}
               />
             </div>

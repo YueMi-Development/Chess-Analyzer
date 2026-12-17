@@ -73,3 +73,22 @@
 .animate-class-square-bg {
   animation: class-square-bg 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+@keyframes king-fall {
+  0% {
+    transform: rotate(0deg) translateY(0);
+  }
+  60% {
+    transform: rotate(96deg) translateY(2px);
+  }
+  80% {
+    transform: rotate(86deg) translateY(1px);
+  }
+  100% {
+    transform: rotate(90deg) translateY(2px);
+  }
+}
+
+.animate-king-fall {
+  animation: king-fall 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

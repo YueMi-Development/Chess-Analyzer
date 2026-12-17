@@ -56,7 +56,146 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
   const board = chess.board();
   const inCheck = chess.inCheck();
+  const isCheckmate = chess.isCheckmate();
+  const isStalemate = chess.isStalemate();
   const turn = chess.turn();
+
+  // When checkmated or stalemated:
+  // - trappedKingBlockedSquares: the 8 nearby empty squares attacked by the opponent (get bg + outline)
+  // - participatingPieceSquares: all opponent pieces attacking those squares or checking the king (get outline)
+  const { trappedKingBlockedSquares, participatingPieceSquares } = useMemo(() => {
+    const blocked = new Set<string>();
+    const attackers = new Set<string>();
+    if (!isCheckmate && !isStalemate) {
+      return {
+        trappedKingBlockedSquares: blocked,
+        participatingPieceSquares: attackers,
+      };
+    }
+
+    let kingFile = -1;
+    let kingRank = -1;
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = board[r]?.[c];
+        if (p && p.type === 'k' && p.color === turn) {
+          kingRank = 8 - r;
+          kingFile = c;
+          break;
+        }
+      }
+      if (kingFile !== -1) break;
+    }
+
+    if (kingFile === -1) {
+      return {
+        trappedKingBlockedSquares: blocked,
+        participatingPieceSquares: attackers,
+      };
+    }
+
+    const attacker = turn === 'w' ? 'b' : 'w';
+
+    const markAttackers = (tf: number, tr: number) => {
+      // Sliding rays (Q, R, B)
+      for (let df = -1; df <= 1; df++) {
+        for (let dr = -1; dr <= 1; dr++) {
+          if (df === 0 && dr === 0) continue;
+          const isDiag = df !== 0 && dr !== 0;
+          let cf = tf + df;
+          let cr = tr + dr;
+          while (cf >= 0 && cf <= 7 && cr >= 1 && cr <= 8) {
+            const sq = `${FILES[cf]}${cr}` as Square;
+            const p = chess.get(sq);
+            if (!p) {
+              cf += df;
+              cr += dr;
+              continue;
+            }
+            if (
+              p.color === attacker &&
+              (p.type === 'q' ||
+                (isDiag && p.type === 'b') ||
+                (!isDiag && p.type === 'r'))
+            ) {
+              attackers.add(sq);
+            }
+            break;
+          }
+        }
+      }
+
+      // Knight jumps
+      const knightOffsets = [
+        [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+        [1, -2], [1, 2], [2, -1], [2, 1],
+      ];
+      for (const [df, dr] of knightOffsets) {
+        const nf = tf + df;
+        const nr = tr + dr;
+        if (nf < 0 || nf > 7 || nr < 1 || nr > 8) continue;
+        const sq = `${FILES[nf]}${nr}` as Square;
+        const p = chess.get(sq);
+        if (p && p.color === attacker && p.type === 'n') {
+          attackers.add(sq);
+        }
+      }
+
+      // Pawn attacks
+      const pawnRank = attacker === 'w' ? tr - 1 : tr + 1;
+      if (pawnRank >= 1 && pawnRank <= 8) {
+        for (const df of [-1, 1]) {
+          const nf = tf + df;
+          if (nf < 0 || nf > 7) continue;
+          const sq = `${FILES[nf]}${pawnRank}` as Square;
+          const p = chess.get(sq);
+          if (p && p.color === attacker && p.type === 'p') {
+            attackers.add(sq);
+          }
+        }
+      }
+
+      // Enemy king
+      for (let df = -1; df <= 1; df++) {
+        for (let dr = -1; dr <= 1; dr++) {
+          if (df === 0 && dr === 0) continue;
+          const nf = tf + df;
+          const nr = tr + dr;
+          if (nf < 0 || nf > 7 || nr < 1 || nr > 8) continue;
+          const sq = `${FILES[nf]}${nr}` as Square;
+          const p = chess.get(sq);
+          if (p && p.color === attacker && p.type === 'k') {
+            attackers.add(sq);
+          }
+        }
+      }
+    };
+
+    // Check 8 nearby empty squares around the trapped king
+    for (let df = -1; df <= 1; df++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        if (df === 0 && dr === 0) continue;
+        const nf = kingFile + df;
+        const nr = kingRank + dr;
+        if (nf < 0 || nf > 7 || nr < 1 || nr > 8) continue;
+        const adjSq = `${FILES[nf]}${nr}` as Square;
+        if (!chess.get(adjSq) && chess.isAttacked(adjSq, attacker)) {
+          blocked.add(adjSq);
+          markAttackers(nf, nr);
+        }
+      }
+    }
+
+    // Also mark piece(s) directly checking the checkmated king
+    if (isCheckmate) {
+      markAttackers(kingFile, kingRank);
+    }
+
+    return {
+      trappedKingBlockedSquares: blocked,
+      participatingPieceSquares: attackers,
+    };
+  }, [chess, board, isCheckmate, isStalemate, turn]);
 
   const legalTargets = useMemo(() => {
     if (!selectedSquare) return new Map<string, boolean>();
@@ -146,11 +285,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const isSelected = selectedSquare === sq;
             const isTarget = legalTargets.has(sq);
             const isCaptureTarget = legalTargets.get(sq) === true;
+            const isKingOnSquare = piece?.type === 'k';
             const isCheckKing =
-              inCheck && piece?.type === 'k' && piece.color === turn;
+              inCheck && isKingOnSquare && piece.color === turn;
+            const isTrappedKing =
+              (isCheckmate || isStalemate) &&
+              isKingOnSquare &&
+              piece.color === turn;
+            const isCheckmatedKing =
+              isCheckmate && isKingOnSquare && piece.color === turn;
 
             let bgClass = isLight ? 'bg-[#ebecd0]' : 'bg-[#739552]';
-            if (isSelected) {
+            if (trappedKingBlockedSquares.has(sq) || isTrappedKing) {
+              bgClass = 'bg-zinc-400';
+            } else if (isSelected) {
               bgClass = isLight ? 'bg-[#f5f682]' : 'bg-[#b9ca43]';
             } else if (isLastMove) {
               bgClass = isLight ? 'bg-[#f5f682]/90' : 'bg-[#baca44]';
@@ -163,12 +311,23 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const showRankCoord = fIdx === 0;
             const showFileCoord = rIdx === 7;
 
-            const showClassBadge =
-              classification && lastMove?.to === sq
+            let squareBadge =
+              classification &&
+              classification !== 'checkmate' &&
+              classification !== 'stalemate' &&
+              lastMove?.to === sq
                 ? CLASSIFICATION_META[classification]
                 : null;
+            if (isCheckmate && isCheckmatedKing) {
+              squareBadge = CLASSIFICATION_META.checkmate;
+            } else if (isStalemate && isKingOnSquare) {
+              squareBadge = CLASSIFICATION_META.stalemate;
+            }
+
             const shouldAnimateBadge =
-              classification === 'blunder' || classification === 'brilliant';
+              !isCheckmate &&
+              !isStalemate &&
+              (classification === 'blunder' || classification === 'brilliant');
 
             return (
               <div
@@ -177,10 +336,16 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => handleDrop(e, sq)}
                 className={`relative flex items-center justify-center ${bgClass} ${
-                  showClassBadge ? showClassBadge.squareRing : ''
+                  squareBadge
+                    ? squareBadge.squareRing
+                    : isTrappedKing ||
+                        trappedKingBlockedSquares.has(sq) ||
+                        participatingPieceSquares.has(sq)
+                      ? 'ring-3 ring-inset ring-zinc-400'
+                      : ''
                 } cursor-pointer transition-colors duration-75`}
               >
-                {showClassBadge && shouldAnimateBadge && (
+                {squareBadge && shouldAnimateBadge && (
                   <div
                     key={`bg-${sq}-${classification}-${lastMove?.from ?? ''}`}
                     className={`pointer-events-none absolute inset-0 animate-class-square-bg ${
@@ -191,7 +356,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   />
                 )}
 
-                {isCheckKing && (
+                {isCheckKing && !isTrappedKing && (
                   <div
                     className="pointer-events-none absolute inset-0"
                     style={{
@@ -225,7 +390,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   <div
                     draggable={piece?.color === turn}
                     onDragStart={(e) => handleDragStart(e, sq)}
-                    className="relative z-10 h-[86%] w-[86%] cursor-grab active:cursor-grabbing"
+                    className={`relative z-10 h-[86%] w-[86%] cursor-grab active:cursor-grabbing ${
+                      isCheckmatedKing ? 'animate-king-fall' : ''
+                    }`}
                   >
                     <ChessPiece piece={pieceCode} />
                   </div>
@@ -239,12 +406,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   <div className="pointer-events-none absolute inset-[6%] z-20 rounded-full border-[5px] border-black/25" />
                 )}
 
-                {showClassBadge && (
+                {squareBadge && (
                   <img
-                    key={`${sq}-${classification}-${lastMove?.from ?? ''}`}
-                    src={showClassBadge.icon}
-                    alt={showClassBadge.label}
-                    title={showClassBadge.label}
+                    key={`${sq}-${squareBadge.label}-${lastMove?.from ?? ''}`}
+                    src={squareBadge.icon}
+                    alt={squareBadge.label}
+                    title={squareBadge.label}
                     className={`pointer-events-none absolute top-0 right-0 z-30 h-6 w-6 sm:h-7 sm:w-7 translate-x-1/2 -translate-y-1/2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)] ${
                       shouldAnimateBadge ? 'animate-class-badge-pop' : ''
                     }`}
