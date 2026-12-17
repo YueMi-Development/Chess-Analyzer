@@ -133,7 +133,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   return (
-    <div className="relative aspect-square w-full select-none overflow-hidden rounded-lg border border-zinc-700/80 shadow-2xl">
+    <div className="relative aspect-square w-full select-none rounded-lg border border-zinc-700/80 shadow-2xl">
       <div className="grid h-full w-full grid-cols-8 grid-rows-8">
         {displayRanks.map((rank, rIdx) =>
           displayFiles.map((file, fIdx) => {
@@ -180,6 +180,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   showClassBadge ? showClassBadge.squareRing : ''
                 } cursor-pointer transition-colors duration-75`}
               >
+                {showClassBadge && shouldAnimateBadge && (
+                  <div
+                    key={`bg-${sq}-${classification}-${lastMove?.from ?? ''}`}
+                    className={`pointer-events-none absolute inset-0 animate-class-square-bg ${
+                      classification === 'brilliant'
+                        ? 'bg-cyan-400'
+                        : 'bg-rose-500'
+                    }`}
+                  />
+                )}
+
                 {isCheckKing && (
                   <div
                     className="pointer-events-none absolute inset-0"
@@ -234,7 +245,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     src={showClassBadge.icon}
                     alt={showClassBadge.label}
                     title={showClassBadge.label}
-                    className={`pointer-events-none absolute top-0.5 right-0.5 z-30 h-5 w-5 rounded-full shadow-md ring-1 ring-black/50 ${
+                    className={`pointer-events-none absolute top-0 right-0 z-30 h-6 w-6 sm:h-7 sm:w-7 translate-x-1/2 -translate-y-1/2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)] ${
                       shouldAnimateBadge ? 'animate-class-badge-pop' : ''
                     }`}
                   />
