@@ -235,6 +235,10 @@ export function classifyMove(
     (evalAfter?.mate === undefined ||
       (color === 'w' ? evalAfter.mate <= 0 : evalAfter.mate >= 0));
 
+  const allowedMate =
+    evalAfter?.mate !== undefined &&
+    (color === 'w' ? evalAfter.mate < 0 : evalAfter.mate > 0);
+
   const missedFreeCapture =
     Boolean(fenBefore && bestMoveUci && uci !== bestMoveUci) &&
     winLoss > 2 &&
@@ -243,6 +247,9 @@ export function classifyMove(
   let classification: MoveClassification;
   if (missedMate) {
     classification = sideWinAfter < 50 ? 'blunder' : 'mistake';
+  } else if (allowedMate) {
+    classification =
+      sideWinBefore < 10 ? 'inaccuracy' : winLoss <= 28 ? 'mistake' : 'blunder';
   } else if (missedFreeCapture && winLoss <= 28) {
     classification = 'mistake';
   } else if (winLoss <= 2) {
