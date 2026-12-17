@@ -25,7 +25,7 @@ A 100% client-side chess game analyzer powered by **Stockfish 19 WASM**, designe
 
 | Icon | Classification | Criteria |
 | :---: | :--- | :--- |
-| <img src="public/move-classification/brilliant.svg" width="24" height="24" alt="Brilliant" /> | **Brilliant** | Best or great move (`winLoss ≤ 2%`) that makes a true legal material sacrifice or creates a concrete material threat while maintaining a good position (`win% ≥ 50%`) and not already crushing (`win% < 88%`). |
+| <img src="public/move-classification/brilliant.svg" width="24" height="24" alt="Brilliant" /> | **Brilliant** | Best or great move (`winLoss ≤ 2%`) that makes a true legal material sacrifice (direct or en prise) while maintaining a good position (`win% ≥ 50%`) and not already crushing (`win% < 88%`). |
 | <img src="public/move-classification/best.svg" width="24" height="24" alt="Best" /> | **Best** | Matches Stockfish's top recommended move (`uci === bestMoveUci`). |
 | <img src="public/move-classification/excellent.svg" width="24" height="24" alt="Excellent" /> | **Excellent** | Very strong move within `≤ 2%` win-probability loss of the best move. |
 | <img src="public/move-classification/good.svg" width="24" height="24" alt="Good" /> | **Good** | Solid move with `2% < winLoss ≤ 5%`. |

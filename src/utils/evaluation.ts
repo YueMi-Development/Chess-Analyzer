@@ -16,10 +16,52 @@ const PIECE_VALUES: Record<string, number> = {
 };
 
 /**
- * Checks whether a played move leaves a non-pawn piece en prise (direct or elsewhere)
- * for a net material loss.
+ * Checks whether the moved piece attacks a higher-value or undefended non-pawn piece.
  */
-function isMaterialSacrifice(fenBefore: string, uci: string): boolean {
+function createsMaterialThreat(fenBefore: string, uci: string): boolean {
+  try {
+    const chess = new Chess(fenBefore);
+    const from = uci.slice(0, 2) as Square;
+    const to = uci.slice(2, 4) as Square;
+    const promotion = uci.length > 4 ? uci[4] : undefined;
+    const move = chess.move({ from, to, promotion });
+    if (!move) return false;
+
+    const attackerVal = PIECE_VALUES[move.piece] ?? 0;
+    const parts = chess.fen().split(' ');
+    parts[1] = move.color;
+    const sameSideChess = new Chess(parts.join(' '));
+    const threats = sameSideChess
+      .moves({ square: to, verbose: true })
+      .filter((m) => m.captured && m.captured !== 'p');
+
+    for (const threat of threats) {
+      const targetVal = PIECE_VALUES[threat.captured!] ?? 0;
+      if (targetVal > attackerVal) {
+        return true;
+      }
+      const afterThreat = new Chess(sameSideChess.fen());
+      afterThreat.move(threat);
+      const isDefended = afterThreat
+        .moves({ verbose: true })
+        .some((m) => m.to === threat.to);
+      if (!isDefended) {
+        return true;
+      }
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether a played move is an active material sacrifice:
+ * - Either the moved piece itself is sacrificed on `to` for a net material loss, OR
+ * - Another non-pawn piece is left en prise while the played move creates a check or material threat.
+ */
+function isActiveSacrifice(fenBefore: string, uci: string): boolean {
   try {
     const chess = new Chess(fenBefore);
     const from = uci.slice(0, 2) as Square;
@@ -40,6 +82,9 @@ function isMaterialSacrifice(fenBefore: string, uci: string): boolean {
       .moves({ verbose: true })
       .filter((m) => m.captured && m.captured !== 'p');
 
+    let movedPieceSacrificed = false;
+    let otherPieceSacrificed = false;
+
     for (const oppCap of oppCaptures) {
       const targetVal = PIECE_VALUES[oppCap.captured!] ?? 0;
       const oppAttackerVal =
@@ -52,15 +97,22 @@ function isMaterialSacrifice(fenBefore: string, uci: string): boolean {
         .moves({ verbose: true })
         .some((m) => m.to === oppCap.to);
 
-      if (!canRecapture) {
-        if (capturedVal - targetVal < 0) {
-          return true;
-        }
-      } else if (oppCap.piece !== 'k') {
-        if (capturedVal - targetVal + oppAttackerVal < 0) {
-          return true;
+      const isNetLoss = !canRecapture
+        ? capturedVal - targetVal < 0
+        : oppCap.piece !== 'k' && capturedVal - targetVal + oppAttackerVal < 0;
+
+      if (isNetLoss) {
+        if (oppCap.to === to) {
+          movedPieceSacrificed = true;
+        } else {
+          otherPieceSacrificed = true;
         }
       }
+    }
+
+    if (movedPieceSacrificed) return true;
+    if (otherPieceSacrificed) {
+      return move.san.includes('+') || createsMaterialThreat(fenBefore, uci);
     }
 
     return false;
@@ -105,8 +157,8 @@ function isFreeCapture(fenBefore: string, uci: string): boolean {
 
 /**
  * Checks whether a played move (best or near-best) is Brilliant:
- * a true material sacrifice or concrete material threat while maintaining a good
- * position (sideWinAfter >= 50) and not already completely crushing (sideWinBefore < 88).
+ * an active material sacrifice in a competitive/winning position
+ * (30 <= sideWinBefore < 85 and sideWinAfter >= 55).
  */
 function isTacticalBrilliant(
   fenBefore: string,
@@ -114,55 +166,23 @@ function isTacticalBrilliant(
   sideWinBefore: number,
   sideWinAfter: number
 ): boolean {
-  if (sideWinBefore >= 88 || sideWinAfter < 50) return false;
-  return isTrickyMove(fenBefore, uci);
+  if (sideWinBefore < 30 || sideWinBefore >= 85 || sideWinAfter < 55) {
+    return false;
+  }
+  return isActiveSacrifice(fenBefore, uci);
 }
 
 /**
  * Checks whether a move between Good and Inaccuracy is Tricky (!?):
- * either a material sacrifice or creates a concrete material threat
- * (attacking an undefended non-pawn piece or a higher-value piece; normal checks do not count).
+ * an active sacrifice or concrete material threat when not already lost (sideWinAfter >= 30).
  */
-function isTrickyMove(fenBefore: string, uci: string): boolean {
-  if (isMaterialSacrifice(fenBefore, uci)) return true;
-  try {
-    const chess = new Chess(fenBefore);
-    const from = uci.slice(0, 2) as Square;
-    const to = uci.slice(2, 4) as Square;
-    const promotion = uci.length > 4 ? uci[4] : undefined;
-    const move = chess.move({ from, to, promotion });
-    if (!move) return false;
-
-    const attackerVal = PIECE_VALUES[move.piece] ?? 0;
-
-    // Check if the moved piece now threatens a valuable or undefended opponent piece (N/B/R/Q)
-    const parts = chess.fen().split(' ');
-    parts[1] = move.color; // Flip turn to inspect captures from `to`
-    const sameSideChess = new Chess(parts.join(' '));
-    const threats = sameSideChess
-      .moves({ square: to, verbose: true })
-      .filter((m) => m.captured && m.captured !== 'p');
-
-    for (const threat of threats) {
-      const targetVal = PIECE_VALUES[threat.captured!] ?? 0;
-      if (targetVal > attackerVal) {
-        return true;
-      }
-      // Also counts if the threatened piece is undefended
-      const afterThreat = new Chess(sameSideChess.fen());
-      afterThreat.move(threat);
-      const isDefended = afterThreat
-        .moves({ verbose: true })
-        .some((m) => m.to === threat.to);
-      if (!isDefended) {
-        return true;
-      }
-    }
-
-    return false;
-  } catch {
-    return false;
-  }
+function isTrickyMove(
+  fenBefore: string,
+  uci: string,
+  sideWinAfter: number
+): boolean {
+  if (sideWinAfter < 30) return false;
+  return isActiveSacrifice(fenBefore, uci) || createsMaterialThreat(fenBefore, uci);
 }
 
 /**
@@ -271,7 +291,7 @@ export function classifyMove(
     classification = 'mistake';
   } else if (winLoss <= 2) {
     classification = 'excellent';
-  } else if (winLoss <= 10 && fenBefore && isTrickyMove(fenBefore, uci)) {
+  } else if (winLoss <= 10 && fenBefore && isTrickyMove(fenBefore, uci, sideWinAfter)) {
     classification = 'tricky';
   } else if (winLoss <= 5) {
     classification = 'good';
