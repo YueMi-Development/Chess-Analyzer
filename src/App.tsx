@@ -38,7 +38,6 @@ import type {
   AnalyzedMove,
   EngineLine,
   GameMetadata,
-  MoveClassification,
 } from './types/chess';
 import {
   CLASSIFICATION_META,
@@ -68,14 +67,9 @@ export function App() {
     event: 'Analysis Board',
   });
 
-  // Exploratory branch state when user plays custom moves on the board
-  const [exploreFen, setExploreFen] = useState<string | null>(null);
-  const [exploreLastMove, setExploreLastMove] = useState<{
-    from: string;
-    to: string;
-  } | null>(null);
-  const [exploreClassification, setExploreClassification] =
-    useState<MoveClassification | undefined>(undefined);
+  // Exploratory branch state when user plays custom moves off an imported game
+  const [branchMoves, setBranchMoves] = useState<AnalyzedMove[]>([]);
+  const [branchPly, setBranchPly] = useState<number>(0);
 
   // UI & Engine settings
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
@@ -148,19 +142,26 @@ export function App() {
     };
   }, [enginePreset, appliedCustomUrl]);
 
+  const inBranch = branchMoves.length > 0;
   const currentMove = currentPly > 0 ? moves[currentPly - 1] : undefined;
+  const activeMove = inBranch
+    ? branchPly > 0
+      ? branchMoves[branchPly - 1]
+      : undefined
+    : currentMove;
 
   const activeFen = useMemo(() => {
-    if (exploreFen) return exploreFen;
+    if (inBranch && branchPly > 0) {
+      return branchMoves[branchPly - 1]?.fenAfter ?? initialFen;
+    }
     if (currentPly === 0) return initialFen;
     return moves[currentPly - 1]?.fenAfter ?? initialFen;
-  }, [exploreFen, currentPly, initialFen, moves]);
+  }, [inBranch, branchMoves, branchPly, currentPly, initialFen, moves]);
 
   const activeLastMove = useMemo(() => {
-    if (exploreFen) return exploreLastMove;
-    if (!currentMove) return null;
-    return { from: currentMove.from, to: currentMove.to };
-  }, [exploreFen, exploreLastMove, currentMove]);
+    if (!activeMove) return null;
+    return { from: activeMove.from, to: activeMove.to };
+  }, [activeMove]);
 
   const activeOpening = useMemo(() => {
     if (metadata.opening) return metadata.opening;
@@ -212,58 +213,61 @@ export function App() {
             };
             fenEvalCacheRef.current.set(activeFen, evalData);
 
-            // Auto-classify the current move if we have evalBefore (either on the move or in cache)
-            if (!exploreFen && currentPly > 0) {
-              const evalAfter = { cp: top.scoreCp, mate: top.scoreMate };
-              setMoves((prev) => {
-                const idx = currentPly - 1;
-                const target = prev[idx];
-                if (!target || target.classification) {
-                  return prev;
-                }
-                const cachedBefore = fenEvalCacheRef.current.get(target.fenBefore);
-                const evalBefore =
-                  target.evalBefore ??
-                  (cachedBefore
-                    ? { cp: cachedBefore.cp, mate: cachedBefore.mate }
-                    : undefined);
-                const bestMoveUci = target.bestMoveUci ?? cachedBefore?.bestUci;
-                if (!evalBefore) {
-                  return prev;
-                }
+            // Auto-classify the current move (main line OR custom branch) if we have evalBefore
+            const evalAfter = { cp: top.scoreCp, mate: top.scoreMate };
+            const classifyTarget = (prev: AnalyzedMove[], targetIdx: number) => {
+              const target = prev[targetIdx];
+              if (!target || target.classification) {
+                return prev;
+              }
+              const cachedBefore = fenEvalCacheRef.current.get(target.fenBefore);
+              const evalBefore =
+                target.evalBefore ??
+                (cachedBefore
+                  ? { cp: cachedBefore.cp, mate: cachedBefore.mate }
+                  : undefined);
+              const bestMoveUci = target.bestMoveUci ?? cachedBefore?.bestUci;
+              if (!evalBefore) {
+                return prev;
+              }
 
-                const bestMoveSan = bestMoveUci
-                  ? pvToSan(target.fenBefore, [bestMoveUci], 1)[0]
-                  : undefined;
-                const { classification, cpLoss } = classifyMove(
-                  target.color,
-                  target.uci,
-                  bestMoveUci,
-                  evalBefore,
-                  evalAfter,
-                  target.fenAfter,
-                  target.fenBefore
-                );
-                if (soundEnabled) {
-                  if (classification === 'blunder') {
-                    playMoveSound('blunder');
-                  } else if (classification === 'brilliant') {
-                    playMoveSound('brilliant');
-                  }
+              const bestMoveSan = bestMoveUci
+                ? pvToSan(target.fenBefore, [bestMoveUci], 1)[0]
+                : undefined;
+              const { classification, cpLoss } = classifyMove(
+                target.color,
+                target.uci,
+                bestMoveUci,
+                evalBefore,
+                evalAfter,
+                target.fenAfter,
+                target.fenBefore
+              );
+              if (soundEnabled) {
+                if (classification === 'blunder') {
+                  playMoveSound('blunder');
+                } else if (classification === 'brilliant') {
+                  playMoveSound('brilliant');
                 }
-                const next = [...prev];
-                next[idx] = {
-                  ...target,
-                  evalBefore,
-                  evalAfter,
-                  bestMoveUci,
-                  bestMoveSan,
-                  cpLoss,
-                  classification,
-                  lines: finalLines,
-                };
-                return next;
-              });
+              }
+              const next = [...prev];
+              next[targetIdx] = {
+                ...target,
+                evalBefore,
+                evalAfter,
+                bestMoveUci,
+                bestMoveSan,
+                cpLoss,
+                classification,
+                lines: finalLines,
+              };
+              return next;
+            };
+
+            if (inBranch && branchPly > 0) {
+              setBranchMoves((prev) => classifyTarget(prev, branchPly - 1));
+            } else if (!inBranch && currentPly > 0) {
+              setMoves((prev) => classifyTarget(prev, currentPly - 1));
             }
           }
         }
@@ -281,34 +285,68 @@ export function App() {
     };
   }, [activeFen, engineEnabled, engineDepth, multiPV, reviewing, engineStatus]);
 
+  const playSoundForMove = useCallback(
+    (m?: AnalyzedMove) => {
+      if (!soundEnabled || !m) return;
+      if (m.san.includes('#')) {
+        playMoveSound('mate');
+      } else if (m.classification === 'blunder') {
+        playMoveSound('blunder');
+      } else if (m.classification === 'brilliant') {
+        playMoveSound('brilliant');
+      } else if (m.san.includes('+')) {
+        playMoveSound('check');
+      } else if (m.san.includes('x')) {
+        playMoveSound('capture');
+      } else if (m.san.startsWith('O-O')) {
+        playMoveSound('castle');
+      } else {
+        playMoveSound('move');
+      }
+    },
+    [soundEnabled]
+  );
+
   const goToPly = useCallback(
     (ply: number) => {
       const clamped = Math.max(0, Math.min(moves.length, ply));
-      setExploreFen(null);
-      setExploreLastMove(null);
+      setBranchMoves([]);
+      setBranchPly(0);
       setCurrentPly(clamped);
-
-      if (soundEnabled && clamped > 0) {
-        const m = moves[clamped - 1];
-        if (m?.san.includes('#')) {
-          playMoveSound('mate');
-        } else if (m?.classification === 'blunder') {
-          playMoveSound('blunder');
-        } else if (m?.classification === 'brilliant') {
-          playMoveSound('brilliant');
-        } else if (m?.san.includes('+')) {
-          playMoveSound('check');
-        } else if (m?.san.includes('x')) {
-          playMoveSound('capture');
-        } else if (m?.san.startsWith('O-O')) {
-          playMoveSound('castle');
-        } else {
-          playMoveSound('move');
-        }
+      if (clamped > 0) {
+        playSoundForMove(moves[clamped - 1]);
       }
     },
-    [moves, soundEnabled]
+    [moves, playSoundForMove]
   );
+
+  const stepBack = useCallback(() => {
+    if (inBranch) {
+      if (branchPly > 1) {
+        const nextPly = branchPly - 1;
+        setBranchPly(nextPly);
+        playSoundForMove(branchMoves[nextPly - 1]);
+      } else {
+        setBranchMoves([]);
+        setBranchPly(0);
+        if (currentPly > 0) playSoundForMove(moves[currentPly - 1]);
+      }
+      return;
+    }
+    goToPly(currentPly - 1);
+  }, [inBranch, branchPly, branchMoves, currentPly, moves, goToPly, playSoundForMove]);
+
+  const stepForward = useCallback(() => {
+    if (inBranch) {
+      if (branchPly < branchMoves.length) {
+        const nextPly = branchPly + 1;
+        setBranchPly(nextPly);
+        playSoundForMove(branchMoves[nextPly - 1]);
+      }
+      return;
+    }
+    goToPly(currentPly + 1);
+  }, [inBranch, branchPly, branchMoves, currentPly, goToPly, playSoundForMove]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -319,23 +357,35 @@ export function App() {
 
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        goToPly(currentPly - 1);
+        stepBack();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        goToPly(currentPly + 1);
+        stepForward();
       } else if (e.key === 'Home') {
         e.preventDefault();
         goToPly(0);
       } else if (e.key === 'End') {
         e.preventDefault();
-        goToPly(moves.length);
+        if (inBranch) {
+          setBranchPly(branchMoves.length);
+        } else {
+          goToPly(moves.length);
+        }
       } else if (e.key.toLowerCase() === 'f') {
         setOrientation((o) => (o === 'white' ? 'black' : 'white'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentPly, moves.length, goToPly, importOpen]);
+  }, [
+    inBranch,
+    branchMoves.length,
+    moves.length,
+    stepBack,
+    stepForward,
+    goToPly,
+    importOpen,
+  ]);
 
   const handleBoardMove = (from: string, to: string, promotion?: string): boolean => {
     try {
@@ -353,8 +403,8 @@ export function App() {
 
       const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
 
-      // If user played the exact next main-line move while not exploring, advance ply
-      if (!exploreFen && currentPly < moves.length) {
+      // If user played the exact next main-line move while not in a branch, advance ply
+      if (!inBranch && currentPly < moves.length) {
         const nextMain = moves[currentPly];
         if (nextMain && nextMain.uci === uci) {
           setCurrentPly(currentPly + 1);
@@ -362,20 +412,24 @@ export function App() {
         }
       }
 
+      const nextFen = chess.fen();
+      const cachedBefore = fenEvalCacheRef.current.get(activeFen);
+      const topLine = liveLines[0];
+      const evalBefore = topLine
+        ? { cp: topLine.scoreCp, mate: topLine.scoreMate }
+        : cachedBefore
+          ? { cp: cachedBefore.cp, mate: cachedBefore.mate }
+          : undefined;
+      const bestMoveUci = topLine?.pv[0] ?? cachedBefore?.bestUci;
+      const fenParts = activeFen.split(' ');
+      const moveNumber =
+        parseInt(fenParts[5] || '1', 10) ||
+        Math.floor((currentPly + branchPly) / 2) + 1;
+      const isBook = isBookPosition(nextFen);
+
       // If on a manual board (not an imported game) or at the end of the move list, record into moves
       const isManualBoard = !metadata.source || metadata.source === 'fen';
-      if (!exploreFen && (currentPly === moves.length || isManualBoard)) {
-        const nextFen = chess.fen();
-        const topLine = liveLines[0];
-        const evalBefore = topLine
-          ? { cp: topLine.scoreCp, mate: topLine.scoreMate }
-          : undefined;
-        const bestMoveUci = topLine?.pv[0];
-        const fenParts = activeFen.split(' ');
-        const moveNumber =
-          parseInt(fenParts[5] || '1', 10) || Math.floor(currentPly / 2) + 1;
-        const isBook = isBookPosition(nextFen);
-
+      if (!inBranch && (currentPly === moves.length || isManualBoard)) {
         const newMove: AnalyzedMove = {
           ply: currentPly + 1,
           moveNumber,
@@ -396,10 +450,23 @@ export function App() {
         return true;
       }
 
-      const nextFen = chess.fen();
-      setExploreFen(nextFen);
-      setExploreLastMove({ from: move.from, to: move.to });
-      setExploreClassification(isBookPosition(nextFen) ? 'book' : undefined);
+      // Otherwise record into the exploratory branch (supports multiple moves + live analysis)
+      const branchMove: AnalyzedMove = {
+        ply: branchPly + 1,
+        moveNumber,
+        color: move.color,
+        san: move.san,
+        uci,
+        from: move.from,
+        to: move.to,
+        fenBefore: activeFen,
+        fenAfter: nextFen,
+        evalBefore,
+        bestMoveUci,
+        classification: isBook ? 'book' : undefined,
+      };
+      setBranchMoves((prev) => [...prev.slice(0, branchPly), branchMove]);
+      setBranchPly(branchPly + 1);
       return true;
     } catch {
       return false;
@@ -418,8 +485,8 @@ export function App() {
     setInitialFen(parsed.initialFen);
     setMoves(parsed.moves);
     setMetadata(parsed.metadata);
-    setExploreFen(null);
-    setExploreLastMove(null);
+    setBranchMoves([]);
+    setBranchPly(0);
     setCurrentPly(0);
     engineRef.current?.newGame();
 
@@ -441,8 +508,8 @@ export function App() {
     setInitialFen(parsed.initialFen);
     setMoves([]);
     setMetadata(parsed.metadata);
-    setExploreFen(null);
-    setExploreLastMove(null);
+    setBranchMoves([]);
+    setBranchPly(0);
     setCurrentPly(0);
     engineRef.current?.newGame();
   };
@@ -459,8 +526,8 @@ export function App() {
       result: '*',
       event: 'Analysis Board',
     });
-    setExploreFen(null);
-    setExploreLastMove(null);
+    setBranchMoves([]);
+    setBranchPly(0);
     setCurrentPly(0);
     engineRef.current?.newGame();
   };
@@ -476,8 +543,8 @@ export function App() {
 
       reviewAbortRef.current = false;
       setReviewing(true);
-      setExploreFen(null);
-      setExploreLastMove(null);
+      setBranchMoves([]);
+      setBranchPly(0);
       await engineRef.current.stop();
 
       const totalPositions = targetMoves.length + 1;
@@ -592,7 +659,7 @@ export function App() {
   // Determine which eval to show in EvalBar
   const displayedEval = useMemo(() => {
     // Keep eval bar stable at 50% (0.0) on move 0 from the standard starting position
-    if (currentPly === 0 && !exploreFen && initialFen === STARTING_FEN) {
+    if (currentPly === 0 && !inBranch && initialFen === STARTING_FEN) {
       return { cp: 0, mate: undefined };
     }
     if (liveLines.length > 0 && engineEnabled) {
@@ -601,11 +668,11 @@ export function App() {
         mate: liveLines[0].scoreMate,
       };
     }
-    if (!exploreFen && currentMove?.evalAfter) {
-      return currentMove.evalAfter;
+    if (activeMove?.evalAfter) {
+      return activeMove.evalAfter;
     }
     return { cp: 0, mate: undefined };
-  }, [currentPly, exploreFen, initialFen, liveLines, engineEnabled, currentMove]);
+  }, [currentPly, inBranch, initialFen, liveLines, engineEnabled, activeMove]);
 
   // Arrows on board from live Stockfish lines (only shown once full target depth completes)
   const boardArrows = useMemo(() => {
@@ -780,9 +847,7 @@ export function App() {
                 orientation={orientation}
                 lastMove={activeLastMove}
                 arrows={boardArrows}
-                classification={
-                  !exploreFen ? currentMove?.classification : exploreClassification
-                }
+                classification={activeMove?.classification}
                 onMove={handleBoardMove}
               />
             </div>
@@ -810,20 +875,54 @@ export function App() {
             )}
           </div>
 
-          {/* Exploratory line notice */}
-          {exploreFen && (
-            <div className="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300">
-              <span>Exploring custom variation</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setExploreFen(null);
-                  setExploreLastMove(null);
-                }}
-                className="font-semibold underline hover:text-amber-200"
-              >
-                Return to game
-              </button>
+          {/* Exploratory variation branch */}
+          {inBranch && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-amber-300">
+                  Exploring variation
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBranchMoves([]);
+                    setBranchPly(0);
+                  }}
+                  className="font-semibold text-amber-300 underline hover:text-amber-100"
+                >
+                  Return to game
+                </button>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono">
+                {branchMoves.map((bm, i) => (
+                  <button
+                    key={bm.ply}
+                    type="button"
+                    onClick={() => {
+                      setBranchPly(bm.ply);
+                      playSoundForMove(bm);
+                    }}
+                    className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+                      branchPly === bm.ply
+                        ? 'bg-amber-500/30 font-bold text-white'
+                        : 'bg-zinc-900/60 text-zinc-300 hover:bg-zinc-800'
+                    }`}
+                  >
+                    <span>
+                      {(i === 0 || bm.color === 'w') &&
+                        `${bm.moveNumber}${bm.color === 'w' ? '.' : '...'} `}
+                      {bm.san}
+                    </span>
+                    {bm.classification && (
+                      <img
+                        src={CLASSIFICATION_META[bm.classification].icon}
+                        alt={CLASSIFICATION_META[bm.classification].label}
+                        className="h-3 w-3"
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -833,7 +932,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => goToPly(0)}
-                disabled={currentPly === 0 && !exploreFen}
+                disabled={currentPly === 0 && !inBranch}
                 title="First move (Home)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
@@ -841,8 +940,8 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => goToPly(currentPly - 1)}
-                disabled={currentPly === 0 && !exploreFen}
+                onClick={stepBack}
+                disabled={currentPly === 0 && !inBranch}
                 title="Previous move (Left Arrow)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
@@ -850,8 +949,12 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => goToPly(currentPly + 1)}
-                disabled={currentPly >= moves.length}
+                onClick={stepForward}
+                disabled={
+                  inBranch
+                    ? branchPly >= branchMoves.length
+                    : currentPly >= moves.length
+                }
                 title="Next move (Right Arrow)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
@@ -859,8 +962,14 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => goToPly(moves.length)}
-                disabled={currentPly >= moves.length}
+                onClick={() =>
+                  inBranch ? setBranchPly(branchMoves.length) : goToPly(moves.length)
+                }
+                disabled={
+                  inBranch
+                    ? branchPly >= branchMoves.length
+                    : currentPly >= moves.length
+                }
                 title="Last move (End)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
@@ -1190,27 +1299,27 @@ export function App() {
               )}
 
               {/* Current move feedback */}
-              {!exploreFen && currentMove?.classification && (
+              {activeMove?.classification && (
                 <div className="mt-2.5 flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-xs">
                   <div className="flex items-center gap-2">
                     <img
-                      src={CLASSIFICATION_META[currentMove.classification].icon}
-                      alt={CLASSIFICATION_META[currentMove.classification].label}
+                      src={CLASSIFICATION_META[activeMove.classification].icon}
+                      alt={CLASSIFICATION_META[activeMove.classification].label}
                       className="h-4 w-4"
                     />
                     <span
-                      className={`font-bold ${CLASSIFICATION_META[currentMove.classification].color}`}
+                      className={`font-bold ${CLASSIFICATION_META[activeMove.classification].color}`}
                     >
-                      {currentMove.san} is{' '}
-                      {CLASSIFICATION_META[currentMove.classification].label}
+                      {activeMove.san} is{' '}
+                      {CLASSIFICATION_META[activeMove.classification].label}
                     </span>
                   </div>
-                  {currentMove.bestMoveSan &&
-                    currentMove.classification !== 'best' && (
+                  {activeMove.bestMoveSan &&
+                    activeMove.classification !== 'best' && (
                       <span className="text-zinc-400">
                         Best:{' '}
                         <strong className="text-emerald-400">
-                          {currentMove.bestMoveSan}
+                          {activeMove.bestMoveSan}
                         </strong>
                       </span>
                     )}
@@ -1269,7 +1378,7 @@ export function App() {
                             type="button"
                             onClick={() => goToPly(m.ply)}
                             className={`flex items-center justify-between rounded px-2 py-1 text-left transition ${
-                              !exploreFen && currentPly === m.ply
+                              !inBranch && currentPly === m.ply
                                 ? 'bg-emerald-600/30 text-emerald-200 font-bold'
                                 : 'text-zinc-200 hover:bg-zinc-800'
                             }`}
