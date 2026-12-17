@@ -4,6 +4,7 @@
     "lib": ["ES2023", "DOM"],
     "module": "esnext",
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "strict": true,
     "declaration": true,
@@ -20,6 +21,7 @@
   },
   "include": [
     "src/lib/**/*",
+    "src/data/**/*",
     "src/engine/**/*",
     "src/utils/evaluation.ts",
     "src/utils/openingBook.ts",
