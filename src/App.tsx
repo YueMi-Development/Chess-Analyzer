@@ -547,9 +547,11 @@ export function App() {
     return { cp: 0, mate: undefined };
   }, [liveLines, engineEnabled, exploreFen, currentMove]);
 
-  // Arrows on board from live Stockfish lines
+  // Arrows on board from live Stockfish lines (only shown once full target depth completes)
   const boardArrows = useMemo(() => {
-    if (!showArrows || !engineEnabled || liveLines.length === 0) return [];
+    if (!showArrows || !engineEnabled || isSearching || liveLines.length === 0) {
+      return [];
+    }
     const arrows: Array<{
       from: string;
       to: string;
@@ -569,7 +571,7 @@ export function App() {
     });
 
     return arrows;
-  }, [showArrows, engineEnabled, liveLines]);
+  }, [showArrows, engineEnabled, isSearching, liveLines]);
 
   const copyFen = async () => {
     try {
