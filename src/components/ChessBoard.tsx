@@ -167,6 +167,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               classification && lastMove?.to === sq
                 ? CLASSIFICATION_META[classification]
                 : null;
+            const shouldAnimateBadge =
+              classification === 'blunder' || classification === 'brilliant';
 
             return (
               <div
@@ -174,7 +176,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 onClick={() => handleSquareClick(sq)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => handleDrop(e, sq)}
-                className={`relative flex items-center justify-center ${bgClass} cursor-pointer transition-colors duration-75`}
+                className={`relative flex items-center justify-center ${bgClass} ${
+                  showClassBadge ? showClassBadge.squareRing : ''
+                } cursor-pointer transition-colors duration-75`}
               >
                 {isCheckKing && (
                   <div
@@ -226,10 +230,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
                 {showClassBadge && (
                   <img
+                    key={`${sq}-${classification}-${lastMove?.from ?? ''}`}
                     src={showClassBadge.icon}
                     alt={showClassBadge.label}
                     title={showClassBadge.label}
-                    className="pointer-events-none absolute top-0.5 right-0.5 z-30 h-5 w-5 rounded-full shadow-md ring-1 ring-black/50"
+                    className={`pointer-events-none absolute top-0.5 right-0.5 z-30 h-5 w-5 rounded-full shadow-md ring-1 ring-black/50 ${
+                      shouldAnimateBadge ? 'animate-class-badge-pop' : ''
+                    }`}
                   />
                 )}
               </div>

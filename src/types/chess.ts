@@ -1,4 +1,5 @@
 export type MoveClassification =
+  | 'brilliant'
   | 'best'
   | 'excellent'
   | 'good'

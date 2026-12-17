@@ -240,15 +240,13 @@ export function App() {
                   bestMoveUci,
                   evalBefore,
                   evalAfter,
-                  target.fenAfter
+                  target.fenAfter,
+                  target.fenBefore
                 );
                 if (soundEnabled) {
                   if (classification === 'blunder') {
                     playMoveSound('blunder');
-                  } else if (
-                    classification === 'best' &&
-                    (target.san.includes('x') || target.san.includes('+'))
-                  ) {
+                  } else if (classification === 'brilliant') {
                     playMoveSound('brilliant');
                   }
                 }
@@ -295,10 +293,7 @@ export function App() {
           playMoveSound('mate');
         } else if (m?.classification === 'blunder') {
           playMoveSound('blunder');
-        } else if (
-          m?.classification === 'best' &&
-          (m?.san.includes('x') || m?.san.includes('+'))
-        ) {
+        } else if (m?.classification === 'brilliant') {
           playMoveSound('brilliant');
         } else if (m?.san.includes('+')) {
           playMoveSound('check');
@@ -521,7 +516,8 @@ export function App() {
             before.bestUci,
             evalBefore,
             evalAfter,
-            m.fenAfter
+            m.fenAfter,
+            m.fenBefore
           );
 
           return {
@@ -1094,6 +1090,10 @@ export function App() {
                       </span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-zinc-300">
+                      <span className="flex items-center gap-1" title="Brilliant">
+                        <img src={CLASSIFICATION_META.brilliant.icon} alt="Brilliant" className="h-3.5 w-3.5" />
+                        {accuracy.counts.w.brilliant}
+                      </span>
                       <span className="flex items-center gap-1" title="Best">
                         <img src={CLASSIFICATION_META.best.icon} alt="Best" className="h-3.5 w-3.5" />
                         {accuracy.counts.w.best}
@@ -1120,6 +1120,10 @@ export function App() {
                       </span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-zinc-300">
+                      <span className="flex items-center gap-1" title="Brilliant">
+                        <img src={CLASSIFICATION_META.brilliant.icon} alt="Brilliant" className="h-3.5 w-3.5" />
+                        {accuracy.counts.b.brilliant}
+                      </span>
                       <span className="flex items-center gap-1" title="Best">
                         <img src={CLASSIFICATION_META.best.icon} alt="Best" className="h-3.5 w-3.5" />
                         {accuracy.counts.b.best}

@@ -1,9 +1,55 @@
+import { Chess, type Square } from 'chess.js';
 import type {
   AnalyzedMove,
   GameAccuracy,
   MoveClassification,
 } from '../types/chess';
 import { isBookPosition } from './openingBook';
+
+const PIECE_VALUES: Record<string, number> = {
+  p: 1,
+  n: 3,
+  b: 3,
+  r: 5,
+  q: 9,
+  k: 0,
+};
+
+/**
+ * Checks whether a played best move sacrifices material onto an attacked square
+ * while maintaining a non-losing position.
+ */
+function isTacticalBrilliant(
+  fenBefore: string,
+  uci: string,
+  color: 'w' | 'b',
+  sideWinAfter: number
+): boolean {
+  if (sideWinAfter < 45) return false;
+  try {
+    const chess = new Chess(fenBefore);
+    const from = uci.slice(0, 2) as Square;
+    const to = uci.slice(2, 4) as Square;
+    const promotion = uci.length > 4 ? uci[4] : undefined;
+    const movingPiece = chess.get(from);
+    if (!movingPiece || movingPiece.type === 'p' || movingPiece.type === 'k') {
+      return false;
+    }
+    const targetBefore = chess.get(to);
+    const capturedVal = targetBefore ? PIECE_VALUES[targetBefore.type] ?? 0 : 0;
+    const movingVal = PIECE_VALUES[movingPiece.type] ?? 0;
+
+    const move = chess.move({ from, to, promotion });
+    if (!move) return false;
+
+    const opponent = color === 'w' ? 'b' : 'w';
+    const isAttacked = chess.isAttacked(to, opponent);
+    // Piece moves onto an attacked square where it is worth more than what it captured
+    return isAttacked && movingVal > capturedVal;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Converts a centipawn score (White's perspective) to White's win probability [0, 100].
@@ -43,7 +89,8 @@ export function classifyMove(
   bestMoveUci: string | undefined,
   evalBefore: { cp?: number; mate?: number } | undefined,
   evalAfter: { cp?: number; mate?: number } | undefined,
-  fenAfter?: string
+  fenAfter?: string,
+  fenBefore?: string
 ): { classification: MoveClassification; winLoss: number; cpLoss: number } {
   if (fenAfter && isBookPosition(fenAfter)) {
     return { classification: 'book', winLoss: 0, cpLoss: 0 };
@@ -72,6 +119,9 @@ export function classifyMove(
   );
 
   if (bestMoveUci && uci === bestMoveUci) {
+    if (fenBefore && isTacticalBrilliant(fenBefore, uci, color, sideWinAfter)) {
+      return { classification: 'brilliant', winLoss, cpLoss: 0 };
+    }
     return { classification: 'best', winLoss, cpLoss: 0 };
   }
 
@@ -93,6 +143,7 @@ export function classifyMove(
 
 export function computeGameAccuracy(moves: AnalyzedMove[]): GameAccuracy {
   const emptyCounts = (): Record<MoveClassification, number> => ({
+    brilliant: 0,
     best: 0,
     excellent: 0,
     good: 0,
@@ -136,13 +187,29 @@ const iconBase = `${baseUrl.endsWith('/') ? baseUrl : baseUrl + '/'}move-classif
 
 export const CLASSIFICATION_META: Record<
   MoveClassification,
-  { label: string; symbol: string; color: string; bg: string; icon: string }
+  {
+    label: string;
+    symbol: string;
+    color: string;
+    bg: string;
+    squareRing: string;
+    icon: string;
+  }
 > = {
+  brilliant: {
+    label: 'Brilliant',
+    symbol: '!!',
+    color: 'text-cyan-400',
+    bg: 'bg-cyan-500/20 border-cyan-500/40',
+    squareRing: 'ring-3 ring-inset ring-cyan-400',
+    icon: `${iconBase}/brilliant.svg`,
+  },
   best: {
     label: 'Best',
     symbol: '★',
     color: 'text-emerald-400',
     bg: 'bg-emerald-500/20 border-emerald-500/40',
+    squareRing: 'ring-3 ring-inset ring-emerald-400',
     icon: `${iconBase}/best.svg`,
   },
   excellent: {
@@ -150,6 +217,7 @@ export const CLASSIFICATION_META: Record<
     symbol: '!',
     color: 'text-teal-400',
     bg: 'bg-teal-500/20 border-teal-500/40',
+    squareRing: 'ring-3 ring-inset ring-teal-400',
     icon: `${iconBase}/excellent.svg`,
   },
   good: {
@@ -157,6 +225,7 @@ export const CLASSIFICATION_META: Record<
     symbol: '✓',
     color: 'text-sky-400',
     bg: 'bg-sky-500/20 border-sky-500/40',
+    squareRing: 'ring-3 ring-inset ring-green-400',
     icon: `${iconBase}/good.svg`,
   },
   book: {
@@ -164,6 +233,7 @@ export const CLASSIFICATION_META: Record<
     symbol: '📖',
     color: 'text-amber-300',
     bg: 'bg-amber-500/20 border-amber-500/40',
+    squareRing: 'ring-3 ring-inset ring-amber-500',
     icon: `${iconBase}/book.svg`,
   },
   forced: {
@@ -171,6 +241,7 @@ export const CLASSIFICATION_META: Record<
     symbol: '→',
     color: 'text-zinc-300',
     bg: 'bg-zinc-500/20 border-zinc-500/40',
+    squareRing: 'ring-3 ring-inset ring-slate-400',
     icon: `${iconBase}/forced.svg`,
   },
   inaccuracy: {
@@ -178,6 +249,7 @@ export const CLASSIFICATION_META: Record<
     symbol: '?!',
     color: 'text-amber-400',
     bg: 'bg-amber-500/20 border-amber-500/40',
+    squareRing: 'ring-3 ring-inset ring-amber-400',
     icon: `${iconBase}/inaccuracy.svg`,
   },
   mistake: {
@@ -185,6 +257,7 @@ export const CLASSIFICATION_META: Record<
     symbol: '?',
     color: 'text-orange-400',
     bg: 'bg-orange-500/20 border-orange-500/40',
+    squareRing: 'ring-3 ring-inset ring-orange-500',
     icon: `${iconBase}/mistake.svg`,
   },
   blunder: {
@@ -192,6 +265,7 @@ export const CLASSIFICATION_META: Record<
     symbol: '??',
     color: 'text-rose-400',
     bg: 'bg-rose-500/20 border-rose-500/40',
+    squareRing: 'ring-3 ring-inset ring-rose-500',
     icon: `${iconBase}/blunder.svg`,
   },
 };

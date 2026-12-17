@@ -25,3 +25,34 @@
     background: #464957;
   }
 }
+
+@keyframes class-badge-pop {
+  0% {
+    top: 50%;
+    right: 50%;
+    transform: translate(50%, -50%) scale(2.6);
+    opacity: 0.3;
+  }
+  12% {
+    top: 50%;
+    right: 50%;
+    transform: translate(50%, -50%) scale(3.0);
+    opacity: 1;
+  }
+  55% {
+    top: 50%;
+    right: 50%;
+    transform: translate(50%, -50%) scale(3.0);
+    opacity: 1;
+  }
+  100% {
+    top: 0.125rem;
+    right: 0.125rem;
+    transform: translate(0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-class-badge-pop {
+  animation: class-badge-pop 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
