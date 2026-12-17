@@ -1,0 +1,1133 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Chess } from 'chess.js';
+import {
+  ChevronFirst,
+  ChevronLast,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Check,
+  Cpu,
+  FlipVertical2,
+  FolderInput,
+  Play,
+  RotateCcw,
+  Square,
+  Volume2,
+  VolumeX,
+  Sparkles,
+  Loader2,
+} from 'lucide-react';
+import { ChessBoard } from './components/ChessBoard';
+import { EvalBar } from './components/EvalBar';
+import { EvalGraph } from './components/EvalGraph';
+import { ImportModal } from './components/ImportModal';
+import {
+  ENGINE_PRESETS,
+  StockfishEngine,
+  formatEval,
+  isSharedArrayBufferSupported,
+  pvToSan,
+  type EnginePresetId,
+} from './engine/stockfishEngine';
+import type { AnalyzedMove, EngineLine, GameMetadata } from './types/chess';
+import {
+  CLASSIFICATION_META,
+  classifyMove,
+  computeGameAccuracy,
+} from './utils/evaluation';
+import { STARTING_FEN, parseFenPosition, parsePgnGame } from './utils/gameParser';
+import { playMoveSound } from './utils/sound';
+
+export function App() {
+  const engineRef = useRef<StockfishEngine | null>(null);
+  const reviewAbortRef = useRef(false);
+
+  // Game state
+  const [initialFen, setInitialFen] = useState<string>(STARTING_FEN);
+  const [moves, setMoves] = useState<AnalyzedMove[]>([]);
+  const [currentPly, setCurrentPly] = useState<number>(0);
+  const [metadata, setMetadata] = useState<GameMetadata>({
+    white: 'White',
+    black: 'Black',
+    result: '*',
+    event: 'Analysis Board',
+  });
+
+  // Exploratory branch state when user plays custom moves on the board
+  const [exploreFen, setExploreFen] = useState<string | null>(null);
+  const [exploreLastMove, setExploreLastMove] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
+
+  // UI & Engine settings
+  const [orientation, setOrientation] = useState<'white' | 'black'>('white');
+  const [engineEnabled, setEngineEnabled] = useState<boolean>(true);
+  const [enginePreset, setEnginePreset] = useState<EnginePresetId>('sf19-lite-single');
+  const [customEngineUrl, setCustomEngineUrl] = useState<string>('');
+  const [appliedCustomUrl, setAppliedCustomUrl] = useState<string>('');
+  const [engineName, setEngineName] = useState<string>('Stockfish 19 Lite');
+  const [engineStatus, setEngineStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [engineDepth, setEngineDepth] = useState<number>(16);
+  const [multiPV, setMultiPV] = useState<number>(3);
+  const [liveLines, setLiveLines] = useState<EngineLine[]>([]);
+  const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [showArrows, setShowArrows] = useState<boolean>(true);
+  const [importOpen, setImportOpen] = useState<boolean>(false);
+  const [copiedFen, setCopiedFen] = useState<boolean>(false);
+
+  // Batch Game Review state
+  const [reviewing, setReviewing] = useState<boolean>(false);
+  const [reviewProgress, setReviewProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [reviewDepth, setReviewDepth] = useState<number>(12);
+
+  const sabSupported = useMemo(() => isSharedArrayBufferSupported(), []);
+
+  // Initialize / re-initialize engine when preset or custom URL changes
+  useEffect(() => {
+    if (enginePreset === 'custom' && !appliedCustomUrl) {
+      setEngineStatus('error');
+      setEngineError('Enter a UCI Web Worker URL and click Load.');
+      return;
+    }
+
+    let disposed = false;
+    setEngineStatus('loading');
+    setEngineError(null);
+    setLiveLines([]);
+
+    const engine = new StockfishEngine({
+      presetId: enginePreset,
+      customUrl: appliedCustomUrl,
+    });
+    engineRef.current = engine;
+
+    engine
+      .init()
+      .then(() => {
+        if (!disposed) {
+          setEngineStatus('ready');
+          setEngineName(engine.getReportedName());
+        }
+      })
+      .catch((err) => {
+        if (!disposed) {
+          setEngineStatus('error');
+          setEngineError(err instanceof Error ? err.message : 'Failed to load engine.');
+        }
+      });
+
+    return () => {
+      disposed = true;
+      engine.terminate();
+      if (engineRef.current === engine) {
+        engineRef.current = null;
+      }
+    };
+  }, [enginePreset, appliedCustomUrl]);
+
+  const currentMove = currentPly > 0 ? moves[currentPly - 1] : undefined;
+
+  const activeFen = useMemo(() => {
+    if (exploreFen) return exploreFen;
+    if (currentPly === 0) return initialFen;
+    return moves[currentPly - 1]?.fenAfter ?? initialFen;
+  }, [exploreFen, currentPly, initialFen, moves]);
+
+  const activeLastMove = useMemo(() => {
+    if (exploreFen) return exploreLastMove;
+    if (!currentMove) return null;
+    return { from: currentMove.from, to: currentMove.to };
+  }, [exploreFen, exploreLastMove, currentMove]);
+
+  // Run live Stockfish analysis whenever activeFen changes (and not in batch review)
+  useEffect(() => {
+    if (!engineEnabled || reviewing || !engineRef.current || engineStatus !== 'ready') {
+      return;
+    }
+
+    let cancelled = false;
+    setIsSearching(true);
+    setLiveLines([]);
+
+    const run = async () => {
+      try {
+        const finalLines = await engineRef.current!.analyzePosition(activeFen, {
+          depth: engineDepth,
+          multiPV,
+          onUpdate: (lines) => {
+            if (!cancelled) {
+              setLiveLines(lines);
+            }
+          },
+        });
+        if (!cancelled) {
+          setLiveLines(finalLines);
+          setIsSearching(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setIsSearching(false);
+        }
+      }
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFen, engineEnabled, engineDepth, multiPV, reviewing, engineStatus]);
+
+  const goToPly = useCallback(
+    (ply: number) => {
+      const clamped = Math.max(0, Math.min(moves.length, ply));
+      setExploreFen(null);
+      setExploreLastMove(null);
+      setCurrentPly(clamped);
+
+      if (soundEnabled && clamped > 0) {
+        const m = moves[clamped - 1];
+        if (m?.san.includes('#') || m?.san.includes('+')) {
+          playMoveSound('check');
+        } else if (m?.san.includes('x')) {
+          playMoveSound('capture');
+        } else if (m?.san.startsWith('O-O')) {
+          playMoveSound('castle');
+        } else {
+          playMoveSound('move');
+        }
+      }
+    },
+    [moves, soundEnabled]
+  );
+
+  // Keyboard navigation
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (importOpen) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goToPly(currentPly - 1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goToPly(currentPly + 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        goToPly(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        goToPly(moves.length);
+      } else if (e.key.toLowerCase() === 'f') {
+        setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentPly, moves.length, goToPly, importOpen]);
+
+  const handleBoardMove = (from: string, to: string, promotion?: string): boolean => {
+    try {
+      const chess = new Chess(activeFen);
+      const move = chess.move({ from, to, promotion });
+      if (!move) return false;
+
+      if (soundEnabled) {
+        if (chess.inCheck()) playMoveSound('check');
+        else if (move.captured) playMoveSound('capture');
+        else if (move.san.startsWith('O-O')) playMoveSound('castle');
+        else playMoveSound('move');
+      }
+
+      // If user played the exact next main-line move while not exploring, advance ply
+      if (!exploreFen && currentPly < moves.length) {
+        const nextMain = moves[currentPly];
+        const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
+        if (nextMain && nextMain.uci === uci) {
+          setCurrentPly(currentPly + 1);
+          return true;
+        }
+      }
+
+      setExploreFen(chess.fen());
+      setExploreLastMove({ from: move.from, to: move.to });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleImportPgn = (
+    pgn: string,
+    source: 'chess.com' | 'lichess' | 'pgn'
+  ) => {
+    reviewAbortRef.current = true;
+    setReviewing(false);
+    setReviewProgress(null);
+
+    const parsed = parsePgnGame(pgn, source);
+    setInitialFen(parsed.initialFen);
+    setMoves(parsed.moves);
+    setMetadata(parsed.metadata);
+    setExploreFen(null);
+    setExploreLastMove(null);
+    setCurrentPly(0);
+    engineRef.current?.newGame();
+  };
+
+  const handleImportFen = (fen: string) => {
+    reviewAbortRef.current = true;
+    setReviewing(false);
+    setReviewProgress(null);
+
+    const parsed = parseFenPosition(fen);
+    setInitialFen(parsed.initialFen);
+    setMoves([]);
+    setMetadata(parsed.metadata);
+    setExploreFen(null);
+    setExploreLastMove(null);
+    setCurrentPly(0);
+    engineRef.current?.newGame();
+  };
+
+  const handleResetBoard = () => {
+    reviewAbortRef.current = true;
+    setReviewing(false);
+    setReviewProgress(null);
+    setInitialFen(STARTING_FEN);
+    setMoves([]);
+    setMetadata({
+      white: 'White',
+      black: 'Black',
+      result: '*',
+      event: 'Analysis Board',
+    });
+    setExploreFen(null);
+    setExploreLastMove(null);
+    setCurrentPly(0);
+    engineRef.current?.newGame();
+  };
+
+  const runGameReview = async () => {
+    if (moves.length === 0 || !engineRef.current || reviewing) return;
+
+    reviewAbortRef.current = false;
+    setReviewing(true);
+    setExploreFen(null);
+    setExploreLastMove(null);
+    await engineRef.current.stop();
+
+    const totalPositions = moves.length + 1;
+    setReviewProgress({ current: 0, total: totalPositions });
+
+    const evals: Array<{
+      cp?: number;
+      mate?: number;
+      bestUci?: string;
+      lines: EngineLine[];
+    }> = [];
+
+    try {
+      // Evaluate starting position (ply 0) + every fenAfter (ply 1..N)
+      const fensToAnalyze = [initialFen, ...moves.map((m) => m.fenAfter)];
+
+      for (let i = 0; i < fensToAnalyze.length; i++) {
+        if (reviewAbortRef.current) break;
+
+        const lines = await engineRef.current.analyzePosition(fensToAnalyze[i], {
+          depth: reviewDepth,
+          multiPV: 1,
+        });
+
+        const top = lines[0];
+        evals.push({
+          cp: top?.scoreCp,
+          mate: top?.scoreMate,
+          bestUci: top?.pv[0],
+          lines,
+        });
+
+        setReviewProgress({ current: i + 1, total: totalPositions });
+      }
+
+      if (!reviewAbortRef.current && evals.length === fensToAnalyze.length) {
+        const updated = moves.map((m, idx) => {
+          const before = evals[idx];
+          const after = evals[idx + 1];
+          const evalBefore = { cp: before.cp, mate: before.mate };
+          const evalAfter = { cp: after.cp, mate: after.mate };
+
+          let bestMoveSan: string | undefined;
+          if (before.bestUci) {
+            bestMoveSan = pvToSan(m.fenBefore, [before.bestUci], 1)[0];
+          }
+
+          const { classification, cpLoss } = classifyMove(
+            m.color,
+            m.uci,
+            before.bestUci,
+            evalBefore,
+            evalAfter
+          );
+
+          return {
+            ...m,
+            evalBefore,
+            evalAfter,
+            bestMoveUci: before.bestUci,
+            bestMoveSan,
+            cpLoss,
+            classification,
+            lines: after.lines,
+          };
+        });
+
+        setMoves(updated);
+      }
+    } finally {
+      setReviewing(false);
+      setReviewProgress(null);
+    }
+  };
+
+  const stopGameReview = () => {
+    reviewAbortRef.current = true;
+    void engineRef.current?.stop();
+    setReviewing(false);
+    setReviewProgress(null);
+  };
+
+  const accuracy = useMemo(() => computeGameAccuracy(moves), [moves]);
+  const hasReviewed = useMemo(
+    () => moves.some((m) => m.classification !== undefined),
+    [moves]
+  );
+
+  // Determine which eval to show in EvalBar
+  const displayedEval = useMemo(() => {
+    if (liveLines.length > 0 && engineEnabled) {
+      return {
+        cp: liveLines[0].scoreCp,
+        mate: liveLines[0].scoreMate,
+      };
+    }
+    if (!exploreFen && currentMove?.evalAfter) {
+      return currentMove.evalAfter;
+    }
+    return { cp: 0, mate: undefined };
+  }, [liveLines, engineEnabled, exploreFen, currentMove]);
+
+  // Arrows on board from live Stockfish lines
+  const boardArrows = useMemo(() => {
+    if (!showArrows || !engineEnabled || liveLines.length === 0) return [];
+    const arrows: Array<{
+      from: string;
+      to: string;
+      color: string;
+      opacity?: number;
+    }> = [];
+
+    liveLines.slice(0, 2).forEach((line, idx) => {
+      const uci = line.pv[0];
+      if (!uci || uci.length < 4) return;
+      arrows.push({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        color: idx === 0 ? '#10b981' : '#38bdf8',
+        opacity: idx === 0 ? 0.85 : 0.45,
+      });
+    });
+
+    return arrows;
+  }, [showArrows, engineEnabled, liveLines]);
+
+  const copyFen = async () => {
+    try {
+      await navigator.clipboard.writeText(activeFen);
+      setCopiedFen(true);
+      setTimeout(() => setCopiedFen(false), 1500);
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
+  // Group moves into pairs for two-column move table
+  const movePairs = useMemo(() => {
+    const pairs: Array<{
+      moveNumber: number;
+      white?: AnalyzedMove;
+      black?: AnalyzedMove;
+    }> = [];
+
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
+      if (m.color === 'w') {
+        pairs.push({ moveNumber: m.moveNumber, white: m });
+      } else {
+        const last = pairs[pairs.length - 1];
+        if (last && !last.black) {
+          last.black = m;
+        } else {
+          pairs.push({ moveNumber: m.moveNumber, black: m });
+        }
+      }
+    }
+    return pairs;
+  }, [moves]);
+
+  const topPlayer =
+    orientation === 'white'
+      ? { name: metadata.black, elo: metadata.blackElo, acc: accuracy.black, color: 'b' as const }
+      : { name: metadata.white, elo: metadata.whiteElo, acc: accuracy.white, color: 'w' as const };
+
+  const bottomPlayer =
+    orientation === 'white'
+      ? { name: metadata.white, elo: metadata.whiteElo, acc: accuracy.white, color: 'w' as const }
+      : { name: metadata.black, elo: metadata.blackElo, acc: accuracy.black, color: 'b' as const };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#121316] text-zinc-100">
+      {/* Header */}
+      <header className="border-b border-zinc-800/80 bg-[#16171c] px-4 py-2.5">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-400 font-bold">
+              ♞
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-bold tracking-tight text-zinc-100">
+                  Chess Analyzer
+                </h1>
+                <span className="hidden sm:inline-block rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                  {engineName} • Client-Side
+                </span>
+              </div>
+              {metadata.opening && (
+                <p className="text-[11px] text-zinc-400 truncate max-w-xs sm:max-w-md">
+                  {metadata.opening}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow transition hover:bg-emerald-500"
+            >
+              <FolderInput className="h-3.5 w-3.5" />
+              Import Game
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetBoard}
+              title="Reset to starting position"
+              className="flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((s) => !s)}
+              title={soundEnabled ? 'Mute sounds' : 'Enable sounds'}
+              className="rounded-lg border border-zinc-700 bg-zinc-800/80 p-1.5 text-zinc-300 transition hover:bg-zinc-700"
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-zinc-500" />
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <main className="mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-5 p-4 lg:grid-cols-[minmax(0,560px)_1fr]">
+        {/* Left: Board + EvalBar + Player Bars + Controls */}
+        <div className="flex flex-col gap-2">
+          {/* Top Player */}
+          <div className="flex items-center justify-between rounded-lg border border-zinc-800/80 bg-[#18191e] px-3 py-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`h-3 w-3 shrink-0 rounded-xs border border-zinc-500 ${
+                  topPlayer.color === 'w' ? 'bg-white' : 'bg-zinc-900'
+                }`}
+              />
+              <span className="truncate text-xs font-semibold text-zinc-100">
+                {topPlayer.name}
+              </span>
+              {topPlayer.elo && (
+                <span className="text-xs text-zinc-400">({topPlayer.elo})</span>
+              )}
+            </div>
+            {hasReviewed && (
+              <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs font-bold text-emerald-400">
+                {topPlayer.acc.toFixed(1)}%
+              </span>
+            )}
+          </div>
+
+          {/* Board + EvalBar */}
+          <div className="flex items-stretch gap-2.5">
+            <div className="flex">
+              <EvalBar
+                scoreCp={displayedEval.cp}
+                scoreMate={displayedEval.mate}
+                orientation={orientation}
+              />
+            </div>
+            <div className="flex-1 min-w-0">
+              <ChessBoard
+                fen={activeFen}
+                orientation={orientation}
+                lastMove={activeLastMove}
+                arrows={boardArrows}
+                classification={!exploreFen ? currentMove?.classification : undefined}
+                onMove={handleBoardMove}
+              />
+            </div>
+          </div>
+
+          {/* Bottom Player */}
+          <div className="flex items-center justify-between rounded-lg border border-zinc-800/80 bg-[#18191e] px-3 py-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`h-3 w-3 shrink-0 rounded-xs border border-zinc-500 ${
+                  bottomPlayer.color === 'w' ? 'bg-white' : 'bg-zinc-900'
+                }`}
+              />
+              <span className="truncate text-xs font-semibold text-zinc-100">
+                {bottomPlayer.name}
+              </span>
+              {bottomPlayer.elo && (
+                <span className="text-xs text-zinc-400">({bottomPlayer.elo})</span>
+              )}
+            </div>
+            {hasReviewed && (
+              <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs font-bold text-emerald-400">
+                {bottomPlayer.acc.toFixed(1)}%
+              </span>
+            )}
+          </div>
+
+          {/* Exploratory line notice */}
+          {exploreFen && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300">
+              <span>Exploring custom variation</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setExploreFen(null);
+                  setExploreLastMove(null);
+                }}
+                className="font-semibold underline hover:text-amber-200"
+              >
+                Return to game
+              </button>
+            </div>
+          )}
+
+          {/* Navigation Controls */}
+          <div className="flex items-center justify-between rounded-lg border border-zinc-800 bg-[#18191e] p-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => goToPly(0)}
+                disabled={currentPly === 0 && !exploreFen}
+                title="First move (Home)"
+                className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
+              >
+                <ChevronFirst className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => goToPly(currentPly - 1)}
+                disabled={currentPly === 0 && !exploreFen}
+                title="Previous move (Left Arrow)"
+                className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => goToPly(currentPly + 1)}
+                disabled={currentPly >= moves.length}
+                title="Next move (Right Arrow)"
+                className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => goToPly(moves.length)}
+                disabled={currentPly >= moves.length}
+                title="Last move (End)"
+                className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
+              >
+                <ChevronLast className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowArrows((a) => !a)}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                  showArrows
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                    : 'text-zinc-400 hover:bg-zinc-800'
+                }`}
+              >
+                Arrows
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setOrientation((o) => (o === 'white' ? 'black' : 'white'))
+                }
+                title="Flip board (F)"
+                className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+              >
+                <FlipVertical2 className="h-3.5 w-3.5" />
+                Flip
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Engine, Game Review, Eval Graph, Move List */}
+        <div className="flex flex-col gap-3">
+          {/* Stockfish Engine Panel */}
+          <section className="rounded-xl border border-zinc-800 bg-[#18191e] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2.5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEngineEnabled((e) => !e)}
+                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                    engineEnabled
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Cpu className="h-3.5 w-3.5" />
+                  {engineEnabled ? 'Engine ON' : 'Engine OFF'}
+                </button>
+                {engineEnabled && (
+                  <span className="text-[11px] text-zinc-400">
+                    {isSearching ? (
+                      <span className="flex items-center gap-1 text-emerald-400">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Depth {liveLines[0]?.depth ?? 0}/{engineDepth}
+                      </span>
+                    ) : (
+                      `Depth ${liveLines[0]?.depth ?? engineDepth}`
+                    )}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
+                <select
+                  value={enginePreset}
+                  onChange={(e) => setEnginePreset(e.target.value as EnginePresetId)}
+                  disabled={reviewing}
+                  title="Select chess engine"
+                  className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200 max-w-[140px]"
+                >
+                  {ENGINE_PRESETS.map((preset) => {
+                    const disabled = Boolean(preset.requiresSharedArrayBuffer && !sabSupported);
+                    return (
+                      <option key={preset.id} value={preset.id} disabled={disabled}>
+                        {preset.shortName}
+                        {preset.sizeLabel ? ` (${preset.sizeLabel})` : ''}
+                        {disabled ? ' [No COOP/COEP]' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+
+                <label className="flex items-center gap-1 text-zinc-400">
+                  Depth
+                  <select
+                    value={engineDepth}
+                    onChange={(e) => setEngineDepth(Number(e.target.value))}
+                    className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200"
+                  >
+                    <option value={12}>12</option>
+                    <option value={16}>16</option>
+                    <option value={18}>18</option>
+                    <option value={20}>20</option>
+                  </select>
+                </label>
+
+                <label className="flex items-center gap-1 text-zinc-400">
+                  Lines
+                  <select
+                    value={multiPV}
+                    onChange={(e) => setMultiPV(Number(e.target.value))}
+                    className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200"
+                  >
+                    <option value={1}>1</option>
+                    <option value={2}>2</option>
+                    <option value={3}>3</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            {enginePreset === 'custom' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setAppliedCustomUrl(customEngineUrl.trim());
+                }}
+                className="mt-2.5 flex gap-2"
+              >
+                <input
+                  type="url"
+                  value={customEngineUrl}
+                  onChange={(e) => setCustomEngineUrl(e.target.value)}
+                  placeholder="https://.../uci-engine-worker.js"
+                  className="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
+                >
+                  Load
+                </button>
+              </form>
+            )}
+
+            {/* Engine Lines */}
+            <div className="mt-2.5 space-y-1.5">
+              {engineStatus === 'loading' ? (
+                <p className="flex items-center gap-1.5 py-2 text-xs text-zinc-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  Loading engine ({ENGINE_PRESETS.find((p) => p.id === enginePreset)?.name})...
+                </p>
+              ) : engineStatus === 'error' ? (
+                <p className="py-2 text-xs text-rose-400">
+                  {engineError || 'Engine failed to initialize.'}
+                </p>
+              ) : !engineEnabled ? (
+                <p className="py-2 text-xs text-zinc-500">
+                  Turn on the engine to see live engine variations.
+                </p>
+              ) : liveLines.length === 0 ? (
+                <p className="py-2 text-xs text-zinc-500">Calculating...</p>
+              ) : (
+                liveLines.map((line) => {
+                  const sanMoves = pvToSan(activeFen, line.pv, 7);
+                  const evalStr = formatEval(line.scoreCp, line.scoreMate);
+                  const isPos =
+                    line.scoreMate !== undefined
+                      ? line.scoreMate > 0
+                      : (line.scoreCp ?? 0) >= 0;
+
+                  return (
+                    <div
+                      key={line.multipv}
+                      className="flex items-baseline gap-2 rounded-lg bg-zinc-900/70 px-2.5 py-1.5 text-xs"
+                    >
+                      <span
+                        className={`w-14 shrink-0 rounded px-1.5 py-0.5 text-center font-mono text-[11px] font-bold ${
+                          isPos
+                            ? 'bg-zinc-100 text-zinc-900'
+                            : 'bg-zinc-800 text-zinc-100 border border-zinc-700'
+                        }`}
+                      >
+                        {evalStr}
+                      </span>
+                      <span className="truncate font-mono text-zinc-300">
+                        {sanMoves.join(' ')}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+
+          {/* Full Game Review Panel */}
+          {moves.length > 0 && (
+            <section className="rounded-xl border border-zinc-800 bg-[#18191e] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-amber-400" />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+                    Game Review
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {!reviewing && (
+                    <select
+                      value={reviewDepth}
+                      onChange={(e) => setReviewDepth(Number(e.target.value))}
+                      className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-xs text-zinc-300"
+                      title="Review depth per move"
+                    >
+                      <option value={10}>Fast (D10)</option>
+                      <option value={12}>Balanced (D12)</option>
+                      <option value={15}>Deep (D15)</option>
+                    </select>
+                  )}
+
+                  {reviewing ? (
+                    <button
+                      type="button"
+                      onClick={stopGameReview}
+                      className="flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      Stop
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={runGameReview}
+                      className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      {hasReviewed ? 'Re-Analyze' : 'Analyze Game'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {reviewProgress && (
+                <div className="mt-2.5">
+                  <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
+                    <span>Evaluating positions...</span>
+                    <span>
+                      {reviewProgress.current} / {reviewProgress.total}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-150"
+                      style={{
+                        width: `${(reviewProgress.current / reviewProgress.total) * 100}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {hasReviewed && !reviewing && (
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">White Accuracy</span>
+                      <span className="text-sm font-bold text-zinc-100">
+                        {accuracy.white.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-zinc-300">
+                      <span className="flex items-center gap-1" title="Best">
+                        <img src={CLASSIFICATION_META.best.icon} alt="Best" className="h-3.5 w-3.5" />
+                        {accuracy.counts.w.best}
+                      </span>
+                      <span className="flex items-center gap-1" title="Inaccuracy">
+                        <img src={CLASSIFICATION_META.inaccuracy.icon} alt="Inaccuracy" className="h-3.5 w-3.5" />
+                        {accuracy.counts.w.inaccuracy}
+                      </span>
+                      <span className="flex items-center gap-1" title="Mistake">
+                        <img src={CLASSIFICATION_META.mistake.icon} alt="Mistake" className="h-3.5 w-3.5" />
+                        {accuracy.counts.w.mistake}
+                      </span>
+                      <span className="flex items-center gap-1" title="Blunder">
+                        <img src={CLASSIFICATION_META.blunder.icon} alt="Blunder" className="h-3.5 w-3.5" />
+                        {accuracy.counts.w.blunder}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">Black Accuracy</span>
+                      <span className="text-sm font-bold text-zinc-100">
+                        {accuracy.black.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-2 text-[10px] text-zinc-300">
+                      <span className="flex items-center gap-1" title="Best">
+                        <img src={CLASSIFICATION_META.best.icon} alt="Best" className="h-3.5 w-3.5" />
+                        {accuracy.counts.b.best}
+                      </span>
+                      <span className="flex items-center gap-1" title="Inaccuracy">
+                        <img src={CLASSIFICATION_META.inaccuracy.icon} alt="Inaccuracy" className="h-3.5 w-3.5" />
+                        {accuracy.counts.b.inaccuracy}
+                      </span>
+                      <span className="flex items-center gap-1" title="Mistake">
+                        <img src={CLASSIFICATION_META.mistake.icon} alt="Mistake" className="h-3.5 w-3.5" />
+                        {accuracy.counts.b.mistake}
+                      </span>
+                      <span className="flex items-center gap-1" title="Blunder">
+                        <img src={CLASSIFICATION_META.blunder.icon} alt="Blunder" className="h-3.5 w-3.5" />
+                        {accuracy.counts.b.blunder}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Current move feedback */}
+              {!exploreFen && currentMove?.classification && (
+                <div className="mt-2.5 flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <img
+                      src={CLASSIFICATION_META[currentMove.classification].icon}
+                      alt={CLASSIFICATION_META[currentMove.classification].label}
+                      className="h-4 w-4"
+                    />
+                    <span
+                      className={`font-bold ${CLASSIFICATION_META[currentMove.classification].color}`}
+                    >
+                      {currentMove.san} is{' '}
+                      {CLASSIFICATION_META[currentMove.classification].label}
+                    </span>
+                  </div>
+                  {currentMove.bestMoveSan &&
+                    currentMove.classification !== 'best' && (
+                      <span className="text-zinc-400">
+                        Best:{' '}
+                        <strong className="text-emerald-400">
+                          {currentMove.bestMoveSan}
+                        </strong>
+                      </span>
+                    )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Eval Graph */}
+          <EvalGraph
+            moves={moves}
+            currentPly={currentPly}
+            onSelectPly={goToPly}
+          />
+
+          {/* Move List */}
+          <section className="flex flex-1 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#18191e]">
+            <div className="flex items-center justify-between border-b border-zinc-800 px-3.5 py-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                Moves {moves.length > 0 ? `(${moves.length} ply)` : ''}
+              </span>
+              {metadata.result !== '*' && (
+                <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs font-semibold text-zinc-200">
+                  {metadata.result}
+                </span>
+              )}
+            </div>
+
+            <div className="max-h-72 flex-1 overflow-y-auto p-2">
+              {moves.length === 0 ? (
+                <div className="py-8 text-center text-xs text-zinc-500">
+                  Play moves on the board or click{' '}
+                  <button
+                    type="button"
+                    onClick={() => setImportOpen(true)}
+                    className="text-emerald-400 underline hover:text-emerald-300"
+                  >
+                    Import Game
+                  </button>{' '}
+                  to load from Chess.com, Lichess, PGN, or FEN.
+                </div>
+              ) : (
+                <div className="space-y-0.5 font-mono text-xs">
+                  {movePairs.map((pair) => (
+                    <div
+                      key={pair.moveNumber}
+                      className="grid grid-cols-[36px_1fr_1fr] items-center gap-1"
+                    >
+                      <span className="px-1.5 text-right text-zinc-500">
+                        {pair.moveNumber}.
+                      </span>
+                      {[pair.white, pair.black].map((m, idx) =>
+                        m ? (
+                          <button
+                            key={m.ply}
+                            type="button"
+                            onClick={() => goToPly(m.ply)}
+                            className={`flex items-center justify-between rounded px-2 py-1 text-left transition ${
+                              !exploreFen && currentPly === m.ply
+                                ? 'bg-emerald-600/30 text-emerald-200 font-bold'
+                                : 'text-zinc-200 hover:bg-zinc-800'
+                            }`}
+                          >
+                            <span>{m.san}</span>
+                            {m.classification && (
+                              <img
+                                src={CLASSIFICATION_META[m.classification].icon}
+                                alt={CLASSIFICATION_META[m.classification].label}
+                                title={CLASSIFICATION_META[m.classification].label}
+                                className="ml-1 h-3.5 w-3.5 shrink-0"
+                              />
+                            )}
+                          </button>
+                        ) : (
+                          <div key={`empty-${idx}`} />
+                        )
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* FEN Footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-900/50 px-3 py-2">
+              <code className="truncate font-mono text-[11px] text-zinc-400">
+                {activeFen}
+              </code>
+              <button
+                type="button"
+                onClick={copyFen}
+                className="flex shrink-0 items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 transition hover:bg-zinc-700"
+              >
+                {copiedFen ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    FEN
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <ImportModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImportPgn={handleImportPgn}
+        onImportFen={handleImportFen}
+      />
+    </div>
+  );
+}
+
+export default App;
