@@ -25,6 +25,8 @@ A 100% client-side chess game analyzer powered by **Stockfish 19 WASM**, designe
 
 | Icon | Classification | Criteria |
 | :---: | :--- | :--- |
+| <img src="public/move-classification/checkmate.svg" width="24" height="24" alt="Checkmate" /> | **Checkmate** | Move that delivers immediate checkmate (`#`). |
+| <img src="public/move-classification/draw.svg" width="24" height="24" alt="Stalemate / Draw" /> | **Stalemate / Draw** | Move that results in stalemate or draw (insufficient material, threefold repetition, or 50-move rule). |
 | <img src="public/move-classification/brilliant.svg" width="24" height="24" alt="Brilliant" /> | **Brilliant** | Best or great move (`winLoss ≤ 2%`) that makes a true legal material sacrifice (direct or en prise) while maintaining a good position (`win% ≥ 50%`) and not already crushing (`win% < 88%`). |
 | <img src="public/move-classification/best.svg" width="24" height="24" alt="Best" /> | **Best** | Matches Stockfish's top recommended move (`uci === bestMoveUci`). |
 | <img src="public/move-classification/excellent.svg" width="24" height="24" alt="Excellent" /> | **Excellent** | Very strong move within `≤ 2%` win-probability loss of the best move. |

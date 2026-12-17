@@ -1,4 +1,7 @@
 export type MoveClassification =
+  | 'checkmate'
+  | 'stalemate'
+  | 'draw'
   | 'brilliant'
   | 'best'
   | 'excellent'

@@ -226,8 +226,24 @@ export function classifyMove(
   fenAfter?: string,
   fenBefore?: string
 ): { classification: MoveClassification; winLoss: number; cpLoss: number } {
-  if (fenAfter && isBookPosition(fenAfter)) {
-    return { classification: 'book', winLoss: 0, cpLoss: 0 };
+  if (fenAfter) {
+    try {
+      const afterChess = new Chess(fenAfter);
+      if (afterChess.isCheckmate()) {
+        return { classification: 'checkmate', winLoss: 0, cpLoss: 0 };
+      }
+      if (afterChess.isStalemate()) {
+        return { classification: 'stalemate', winLoss: 0, cpLoss: 0 };
+      }
+      if (afterChess.isDraw()) {
+        return { classification: 'draw', winLoss: 0, cpLoss: 0 };
+      }
+    } catch {
+      // Ignore invalid FEN
+    }
+    if (isBookPosition(fenAfter)) {
+      return { classification: 'book', winLoss: 0, cpLoss: 0 };
+    }
   }
 
   const whiteWinBefore = evalToWinPercent(evalBefore);
@@ -308,6 +324,9 @@ export function classifyMove(
 
 export function computeGameAccuracy(moves: AnalyzedMove[]): GameAccuracy {
   const emptyCounts = (): Record<MoveClassification, number> => ({
+    checkmate: 0,
+    stalemate: 0,
+    draw: 0,
     brilliant: 0,
     best: 0,
     excellent: 0,
@@ -362,6 +381,30 @@ export const CLASSIFICATION_META: Record<
     icon: string;
   }
 > = {
+  checkmate: {
+    label: 'Checkmate',
+    symbol: '#',
+    color: 'text-zinc-300',
+    bg: 'bg-zinc-500/20 border-zinc-500/40',
+    squareRing: 'ring-3 ring-inset ring-zinc-400',
+    icon: `${iconBase}/checkmate.svg`,
+  },
+  stalemate: {
+    label: 'Stalemate',
+    symbol: '½',
+    color: 'text-zinc-300',
+    bg: 'bg-zinc-500/20 border-zinc-500/40',
+    squareRing: 'ring-3 ring-inset ring-zinc-400',
+    icon: `${iconBase}/draw.svg`,
+  },
+  draw: {
+    label: 'Draw',
+    symbol: '½',
+    color: 'text-zinc-300',
+    bg: 'bg-zinc-500/20 border-zinc-500/40',
+    squareRing: 'ring-3 ring-inset ring-zinc-400',
+    icon: `${iconBase}/draw.svg`,
+  },
   brilliant: {
     label: 'Brilliant',
     symbol: '!!',

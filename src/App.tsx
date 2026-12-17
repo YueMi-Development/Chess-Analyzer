@@ -426,6 +426,15 @@ export function App() {
         parseInt(fenParts[5] || '1', 10) ||
         Math.floor((currentPly + branchPly) / 2) + 1;
       const isBook = isBookPosition(nextFen);
+      const endClassification: AnalyzedMove['classification'] = chess.isCheckmate()
+        ? 'checkmate'
+        : chess.isStalemate()
+          ? 'stalemate'
+          : chess.isDraw()
+            ? 'draw'
+            : isBook
+              ? 'book'
+              : undefined;
 
       // If on a manual board (not an imported game) or at the end of the move list, record into moves
       const isManualBoard = !metadata.source || metadata.source === 'fen';
@@ -442,7 +451,7 @@ export function App() {
           fenAfter: nextFen,
           evalBefore,
           bestMoveUci,
-          classification: isBook ? 'book' : undefined,
+          classification: endClassification,
         };
 
         setMoves((prev) => [...prev.slice(0, currentPly), newMove]);
@@ -463,7 +472,7 @@ export function App() {
         fenAfter: nextFen,
         evalBefore,
         bestMoveUci,
-        classification: isBook ? 'book' : undefined,
+        classification: endClassification,
       };
       setBranchMoves((prev) => [...prev.slice(0, branchPly), branchMove]);
       setBranchPly(branchPly + 1);
@@ -662,6 +671,20 @@ export function App() {
     if (currentPly === 0 && !inBranch && initialFen === STARTING_FEN) {
       return { cp: 0, mate: undefined };
     }
+    if (
+      activeMove?.classification === 'stalemate' ||
+      activeMove?.classification === 'draw'
+    ) {
+      return { cp: 0, mate: undefined };
+    }
+    try {
+      const c = new Chess(activeFen);
+      if (c.isStalemate() || c.isDraw()) {
+        return { cp: 0, mate: undefined };
+      }
+    } catch {
+      // Ignore invalid FEN
+    }
     if (liveLines.length > 0 && engineEnabled) {
       return {
         cp: liveLines[0].scoreCp,
@@ -672,7 +695,15 @@ export function App() {
       return activeMove.evalAfter;
     }
     return { cp: 0, mate: undefined };
-  }, [currentPly, inBranch, initialFen, liveLines, engineEnabled, activeMove]);
+  }, [
+    currentPly,
+    inBranch,
+    initialFen,
+    activeFen,
+    liveLines,
+    engineEnabled,
+    activeMove,
+  ]);
 
   // Arrows on board from live Stockfish lines (only shown once full target depth completes)
   const boardArrows = useMemo(() => {
