@@ -1,0 +1,59 @@
+name: Publish Package to GitHub Packages
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version (e.g. 1.0.0 or v1.0.0). Leave empty to use package.json version."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@yuemi-development"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set package version from tag or input
+        run: |
+          RAW_VERSION=""
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            RAW_VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            RAW_VERSION="${{ github.event.inputs.version }}"
+            RAW_VERSION="${RAW_VERSION#v}"
+          fi
+          if [[ -n "$RAW_VERSION" ]]; then
+            npm version "$RAW_VERSION" --no-git-tag-version --allow-same-version
+          fi
+        shell: bash
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build Library
+        run: npm run build:lib
+
+      - name: Publish to GitHub Packages
+        run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

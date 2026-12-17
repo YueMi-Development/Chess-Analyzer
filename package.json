@@ -1,11 +1,59 @@
 {
-  "name": "chess-analyzer",
-  "private": true,
-  "version": "0.0.0",
+  "name": "@yuemi-development/chess-analyzer",
+  "version": "0.1.0",
+  "description": "Client-side chess analyzer SDK (Stockfish WASM worker, move classification, ECO opening book, PGN/FEN parser, Chess.com & Lichess importers).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YueMi-Development/Chess-Analyzer.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "type": "module",
+  "main": "./dist-lib/lib/index.js",
+  "module": "./dist-lib/lib/index.js",
+  "types": "./dist-lib/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist-lib/lib/index.d.ts",
+      "import": "./dist-lib/lib/index.js"
+    },
+    "./engine": {
+      "types": "./dist-lib/engine/stockfishEngine.d.ts",
+      "import": "./dist-lib/engine/stockfishEngine.js"
+    },
+    "./evaluation": {
+      "types": "./dist-lib/utils/evaluation.d.ts",
+      "import": "./dist-lib/utils/evaluation.js"
+    },
+    "./opening-book": {
+      "types": "./dist-lib/utils/openingBook.d.ts",
+      "import": "./dist-lib/utils/openingBook.js"
+    },
+    "./parser": {
+      "types": "./dist-lib/utils/gameParser.d.ts",
+      "import": "./dist-lib/utils/gameParser.js"
+    },
+    "./importers": {
+      "types": "./dist-lib/utils/importers.d.ts",
+      "import": "./dist-lib/utils/importers.js"
+    },
+    "./types": {
+      "types": "./dist-lib/types/chess.d.ts",
+      "import": "./dist-lib/types/chess.js"
+    }
+  },
+  "files": [
+    "dist-lib",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:lib": "tsc -p tsconfig.lib.json",
+    "prepublishOnly": "npm run build:lib",
     "lint": "oxlint",
     "preview": "vite preview",
     "copy:stockfish": "node scripts/copy-stockfish.mjs",

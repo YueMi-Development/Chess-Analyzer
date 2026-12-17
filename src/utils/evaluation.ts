@@ -367,7 +367,16 @@ export function computeGameAccuracy(moves: AnalyzedMove[]): GameAccuracy {
   };
 }
 
-const baseUrl = import.meta.env.BASE_URL || './';
+function getDefaultBaseUrl(): string {
+  try {
+    const meta = import.meta as unknown as { env?: { BASE_URL?: string } };
+    return meta?.env?.BASE_URL || './';
+  } catch {
+    return './';
+  }
+}
+
+const baseUrl = getDefaultBaseUrl();
 const iconBase = `${baseUrl.endsWith('/') ? baseUrl : baseUrl + '/'}move-classification`;
 
 export const CLASSIFICATION_META: Record<

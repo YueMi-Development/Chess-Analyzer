@@ -83,6 +83,17 @@ interface AnalyzeOptions {
 export interface EngineConfig {
   presetId: EnginePresetId;
   customUrl?: string;
+  /** Optional base URL where `stockfish/*.js` assets are hosted (defaults to Vite BASE_URL or './'). */
+  baseUrl?: string;
+}
+
+function getDefaultBaseUrl(): string {
+  try {
+    const meta = import.meta as unknown as { env?: { BASE_URL?: string } };
+    return meta?.env?.BASE_URL || './';
+  } catch {
+    return './';
+  }
 }
 
 /**
@@ -137,7 +148,7 @@ export class StockfishEngine {
           }
           workerUrl = this.config.customUrl.trim();
         } else {
-          const baseUrl = import.meta.env.BASE_URL || './';
+          const baseUrl = this.config.baseUrl ?? getDefaultBaseUrl();
           const prefix = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
           workerUrl = `${prefix}${preset.scriptFile}`;
         }
