@@ -1,56 +1,48 @@
-let audioCtx: AudioContext | null = null;
+export type SoundType =
+  | 'move'
+  | 'capture'
+  | 'check'
+  | 'mate'
+  | 'castle'
+  | 'blunder'
+  | 'brilliant';
 
-function getCtx(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  if (!audioCtx) {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (Ctx) audioCtx = new Ctx();
+const baseUrl = import.meta.env.BASE_URL || './';
+const soundBase = `${baseUrl.endsWith('/') ? baseUrl : baseUrl + '/'}sounds`;
+
+const SOUND_CONFIG: Record<SoundType, { url: string; volume: number }> = {
+  move: { url: `${soundBase}/move.mp3`, volume: 1.0 },
+  capture: { url: `${soundBase}/capture.mp3`, volume: 1.0 },
+  check: { url: `${soundBase}/check.mp3`, volume: 1.0 },
+  mate: { url: `${soundBase}/mate.mp3`, volume: 0.75 },
+  castle: { url: `${soundBase}/move.mp3`, volume: 1.0 },
+  blunder: { url: `${soundBase}/blunder.mp3`, volume: 0.7 },
+  brilliant: { url: `${soundBase}/brilliant.mp3`, volume: 0.7 },
+};
+
+const audioCache = new Map<string, HTMLAudioElement>();
+
+function getAudio(url: string, volume: number): HTMLAudioElement | null {
+  if (typeof Audio === 'undefined') return null;
+  let audio = audioCache.get(url);
+  if (!audio) {
+    audio = new Audio(url);
+    audio.preload = 'auto';
+    audioCache.set(url, audio);
   }
-  return audioCtx;
+  audio.volume = volume;
+  return audio;
 }
 
-export function playMoveSound(type: 'move' | 'capture' | 'check' | 'castle' = 'move'): void {
+export function playMoveSound(type: SoundType = 'move'): void {
   try {
-    const ctx = getCtx();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
-    }
-
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    if (type === 'capture') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(95, now + 0.08);
-      gain.gain.setValueAtTime(0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-    } else if (type === 'check') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(340, now + 0.12);
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    } else if (type === 'castle') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(300, now);
-      osc.frequency.exponentialRampToValueAtTime(160, now + 0.09);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(200, now);
-      osc.frequency.exponentialRampToValueAtTime(110, now + 0.06);
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
-    }
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.15);
+    const { url, volume } = SOUND_CONFIG[type];
+    const audio = getAudio(url, volume);
+    if (!audio) return;
+    audio.currentTime = 0;
+    void audio.play().catch(() => {
+      // Ignore autoplay restrictions before first user interaction
+    });
   } catch {
     // Ignore audio errors
   }

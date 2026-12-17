@@ -1,0 +1,11 @@
+"Walnut" Chess Sound Set
+Source: https://github.com/flawchess/flawchess/tree/main/frontend/public/sound
+License: CC0 1.0 Universal (Public Domain Dedication - No Rights Reserved)
+
+Files:
+- move.mp3 (Move.mp3)
+- capture.mp3 (Capture.mp3)
+- check.mp3 (Check.mp3)
+- mate.mp3 (Checkmate.mp3)
+- blunder.mp3 (Defeat.mp3)
+- brilliant.mp3 (WinChime.mp3)

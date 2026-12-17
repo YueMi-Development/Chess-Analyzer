@@ -238,6 +238,16 @@ export function App() {
                   evalAfter,
                   target.fenAfter
                 );
+                if (soundEnabled) {
+                  if (classification === 'blunder') {
+                    playMoveSound('blunder');
+                  } else if (
+                    classification === 'best' &&
+                    (target.san.includes('x') || target.san.includes('+'))
+                  ) {
+                    playMoveSound('brilliant');
+                  }
+                }
                 const next = [...prev];
                 next[idx] = {
                   ...target,
@@ -277,7 +287,16 @@ export function App() {
 
       if (soundEnabled && clamped > 0) {
         const m = moves[clamped - 1];
-        if (m?.san.includes('#') || m?.san.includes('+')) {
+        if (m?.san.includes('#')) {
+          playMoveSound('mate');
+        } else if (m?.classification === 'blunder') {
+          playMoveSound('blunder');
+        } else if (
+          m?.classification === 'best' &&
+          (m?.san.includes('x') || m?.san.includes('+'))
+        ) {
+          playMoveSound('brilliant');
+        } else if (m?.san.includes('+')) {
           playMoveSound('check');
         } else if (m?.san.includes('x')) {
           playMoveSound('capture');
@@ -325,7 +344,8 @@ export function App() {
       if (!move) return false;
 
       if (soundEnabled) {
-        if (chess.inCheck()) playMoveSound('check');
+        if (chess.isCheckmate()) playMoveSound('mate');
+        else if (chess.inCheck()) playMoveSound('check');
         else if (move.captured) playMoveSound('capture');
         else if (move.san.startsWith('O-O')) playMoveSound('castle');
         else playMoveSound('move');
