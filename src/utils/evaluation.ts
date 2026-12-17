@@ -16,36 +16,65 @@ const PIECE_VALUES: Record<string, number> = {
 };
 
 /**
- * Checks whether a played best move sacrifices material onto an attacked square
- * while maintaining a non-losing position.
+ * Checks whether a played best move is a true material sacrifice:
+ * - Position wasn't already completely crushing (sideWinBefore < 88)
+ * - Either the moved piece OR another non-pawn piece left en prise can be legally
+ *   captured by the opponent for a net material loss (even after best recapture),
+ *   while maintaining a good position (sideWinAfter >= 50).
  */
 function isTacticalBrilliant(
   fenBefore: string,
   uci: string,
-  color: 'w' | 'b',
+  _color: 'w' | 'b',
+  sideWinBefore: number,
   sideWinAfter: number
 ): boolean {
-  if (sideWinAfter < 45) return false;
+  if (sideWinBefore >= 88 || sideWinAfter < 50) return false;
   try {
     const chess = new Chess(fenBefore);
     const from = uci.slice(0, 2) as Square;
     const to = uci.slice(2, 4) as Square;
     const promotion = uci.length > 4 ? uci[4] : undefined;
     const movingPiece = chess.get(from);
-    if (!movingPiece || movingPiece.type === 'p' || movingPiece.type === 'k') {
+    if (!movingPiece || movingPiece.type === 'k') {
       return false;
     }
+
     const targetBefore = chess.get(to);
-    const capturedVal = targetBefore ? PIECE_VALUES[targetBefore.type] ?? 0 : 0;
-    const movingVal = PIECE_VALUES[movingPiece.type] ?? 0;
+    const capturedVal = targetBefore ? (PIECE_VALUES[targetBefore.type] ?? 0) : 0;
 
     const move = chess.move({ from, to, promotion });
     if (!move) return false;
 
-    const opponent = color === 'w' ? 'b' : 'w';
-    const isAttacked = chess.isAttacked(to, opponent);
-    // Piece moves onto an attacked square where it is worth more than what it captured
-    return isAttacked && movingVal > capturedVal;
+    // Check all legal opponent captures of any non-pawn piece on the board
+    const oppCaptures = chess
+      .moves({ verbose: true })
+      .filter((m) => m.captured && m.captured !== 'p');
+
+    for (const oppCap of oppCaptures) {
+      const targetVal = PIECE_VALUES[oppCap.captured!] ?? 0;
+      const oppAttackerVal =
+        oppCap.piece === 'k' ? 100 : (PIECE_VALUES[oppCap.piece] ?? 0);
+
+      const afterOppCap = new Chess(chess.fen());
+      afterOppCap.move(oppCap);
+
+      const canRecapture = afterOppCap
+        .moves({ verbose: true })
+        .some((m) => m.to === oppCap.to);
+
+      if (!canRecapture) {
+        if (capturedVal - targetVal < 0) {
+          return true;
+        }
+      } else if (oppCap.piece !== 'k') {
+        if (capturedVal - targetVal + oppAttackerVal < 0) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   } catch {
     return false;
   }
@@ -119,7 +148,10 @@ export function classifyMove(
   );
 
   if (bestMoveUci && uci === bestMoveUci) {
-    if (fenBefore && isTacticalBrilliant(fenBefore, uci, color, sideWinAfter)) {
+    if (
+      fenBefore &&
+      isTacticalBrilliant(fenBefore, uci, color, sideWinBefore, sideWinAfter)
+    ) {
       return { classification: 'brilliant', winLoss, cpLoss: 0 };
     }
     return { classification: 'best', winLoss, cpLoss: 0 };
