@@ -1,27 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  ChevronFirst,
-  ChevronLast,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Check,
-  Cpu,
-  FlipVertical2,
-  FolderInput,
-  Play,
-  RotateCcw,
-  Square,
-  Volume2,
-  VolumeX,
-  Sparkles,
-  Loader2,
-} from 'lucide-react';
+  faBackwardFast,
+  faBackwardStep,
+  faCheck,
+  faChessKnight,
+  faCopy,
+  faFolderOpen,
+  faForwardFast,
+  faForwardStep,
+  faLocationArrow,
+  faMicrochip,
+  faPlay,
+  faRetweet,
+  faRotateLeft,
+  faSpinner,
+  faStop,
+  faVolumeHigh,
+  faVolumeXmark,
+  faWandMagicSparkles,
+} from '@fortawesome/free-solid-svg-icons';
 import { ChessBoard } from './components/ChessBoard';
 import { EvalBar } from './components/EvalBar';
 import { EvalGraph } from './components/EvalGraph';
 import { ImportModal } from './components/ImportModal';
+import { SelectDropdown } from './components/SelectDropdown';
 import {
   ENGINE_PRESETS,
   StockfishEngine,
@@ -643,8 +647,8 @@ export function App() {
       <header className="border-b border-zinc-800/80 bg-[#16171c] px-4 py-2.5">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-400 font-bold">
-              ♞
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-400">
+              <FontAwesomeIcon icon={faChessKnight} className="h-4 w-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -669,7 +673,7 @@ export function App() {
               onClick={() => setImportOpen(true)}
               className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow transition hover:bg-emerald-500"
             >
-              <FolderInput className="h-3.5 w-3.5" />
+              <FontAwesomeIcon icon={faFolderOpen} className="h-3.5 w-3.5" />
               Import Game
             </button>
 
@@ -679,7 +683,7 @@ export function App() {
               title="Reset to starting position"
               className="flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <FontAwesomeIcon icon={faRotateLeft} className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Reset</span>
             </button>
 
@@ -687,12 +691,12 @@ export function App() {
               type="button"
               onClick={() => setSoundEnabled((s) => !s)}
               title={soundEnabled ? 'Mute sounds' : 'Enable sounds'}
-              className="rounded-lg border border-zinc-700 bg-zinc-800/80 p-1.5 text-zinc-300 transition hover:bg-zinc-700"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800/80 text-zinc-300 transition hover:bg-zinc-700"
             >
               {soundEnabled ? (
-                <Volume2 className="h-4 w-4" />
+                <FontAwesomeIcon icon={faVolumeHigh} className="h-3.5 w-3.5" />
               ) : (
-                <VolumeX className="h-4 w-4 text-zinc-500" />
+                <FontAwesomeIcon icon={faVolumeXmark} className="h-3.5 w-3.5 text-zinc-500" />
               )}
             </button>
           </div>
@@ -797,7 +801,7 @@ export function App() {
                 title="First move (Home)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
-                <ChevronFirst className="h-4 w-4" />
+                <FontAwesomeIcon icon={faBackwardFast} className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -806,7 +810,7 @@ export function App() {
                 title="Previous move (Left Arrow)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
-                <ChevronLeft className="h-4 w-4" />
+                <FontAwesomeIcon icon={faBackwardStep} className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -815,7 +819,7 @@ export function App() {
                 title="Next move (Right Arrow)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
-                <ChevronRight className="h-4 w-4" />
+                <FontAwesomeIcon icon={faForwardStep} className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -824,7 +828,7 @@ export function App() {
                 title="Last move (End)"
                 className="rounded-md p-2 text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-35"
               >
-                <ChevronLast className="h-4 w-4" />
+                <FontAwesomeIcon icon={faForwardFast} className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -832,12 +836,13 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setShowArrows((a) => !a)}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                   showArrows
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                     : 'text-zinc-400 hover:bg-zinc-800'
                 }`}
               >
+                <FontAwesomeIcon icon={faLocationArrow} className="h-3 w-3" />
                 Arrows
               </button>
               <button
@@ -846,9 +851,9 @@ export function App() {
                   setOrientation((o) => (o === 'white' ? 'black' : 'white'))
                 }
                 title="Flip board (F)"
-                className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+                className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
               >
-                <FlipVertical2 className="h-3.5 w-3.5" />
+                <FontAwesomeIcon icon={faRetweet} className="h-3.5 w-3.5" />
                 Flip
               </button>
             </div>
@@ -870,14 +875,14 @@ export function App() {
                       : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  <Cpu className="h-3.5 w-3.5" />
+                  <FontAwesomeIcon icon={faMicrochip} className="h-3.5 w-3.5" />
                   {engineEnabled ? 'Engine ON' : 'Engine OFF'}
                 </button>
                 {engineEnabled && (
                   <span className="text-[11px] text-zinc-400">
                     {isSearching ? (
-                      <span className="flex items-center gap-1 text-emerald-400">
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                      <span className="flex items-center gap-1.5 text-emerald-400">
+                        <FontAwesomeIcon icon={faSpinner} spin className="h-3 w-3" />
                         Depth {liveLines[0]?.depth ?? 0}/{engineDepth}
                       </span>
                     ) : (
@@ -887,52 +892,50 @@ export function App() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2 text-xs">
-                <select
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <SelectDropdown
                   value={enginePreset}
-                  onChange={(e) => setEnginePreset(e.target.value as EnginePresetId)}
+                  onChange={setEnginePreset}
                   disabled={reviewing}
                   title="Select chess engine"
-                  className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200 max-w-[140px]"
-                >
-                  {ENGINE_PRESETS.map((preset) => {
-                    const disabled = Boolean(preset.requiresSharedArrayBuffer && !sabSupported);
-                    return (
-                      <option key={preset.id} value={preset.id} disabled={disabled}>
-                        {preset.shortName}
-                        {preset.sizeLabel ? ` (${preset.sizeLabel})` : ''}
-                        {disabled ? ' [No COOP/COEP]' : ''}
-                      </option>
-                    );
-                  })}
-                </select>
+                  minMenuWidth="w-64"
+                  options={ENGINE_PRESETS.map((preset) => ({
+                    value: preset.id,
+                    label: preset.shortName,
+                    badge: preset.sizeLabel,
+                    description: preset.description,
+                    disabled: Boolean(
+                      preset.requiresSharedArrayBuffer && !sabSupported
+                    ),
+                  }))}
+                />
 
-                <label className="flex items-center gap-1 text-zinc-400">
-                  Depth
-                  <select
-                    value={engineDepth}
-                    onChange={(e) => setEngineDepth(Number(e.target.value))}
-                    className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200"
-                  >
-                    <option value={12}>12</option>
-                    <option value={16}>16</option>
-                    <option value={18}>18</option>
-                    <option value={20}>20</option>
-                  </select>
-                </label>
+                <SelectDropdown
+                  value={engineDepth}
+                  onChange={setEngineDepth}
+                  prefix="Depth"
+                  minMenuWidth="w-28"
+                  title="Engine search depth"
+                  options={[
+                    { value: 12, label: '12', description: 'Fast' },
+                    { value: 16, label: '16', description: 'Standard' },
+                    { value: 18, label: '18', description: 'Strong' },
+                    { value: 20, label: '20', description: 'Deep' },
+                  ]}
+                />
 
-                <label className="flex items-center gap-1 text-zinc-400">
-                  Lines
-                  <select
-                    value={multiPV}
-                    onChange={(e) => setMultiPV(Number(e.target.value))}
-                    className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200"
-                  >
-                    <option value={1}>1</option>
-                    <option value={2}>2</option>
-                    <option value={3}>3</option>
-                  </select>
-                </label>
+                <SelectDropdown
+                  value={multiPV}
+                  onChange={setMultiPV}
+                  prefix="Lines"
+                  minMenuWidth="w-24"
+                  title="Number of principal variations"
+                  options={[
+                    { value: 1, label: '1' },
+                    { value: 2, label: '2' },
+                    { value: 3, label: '3' },
+                  ]}
+                />
               </div>
             </div>
 
@@ -964,7 +967,7 @@ export function App() {
             <div className="mt-2.5 space-y-1.5">
               {engineStatus === 'loading' ? (
                 <p className="flex items-center gap-1.5 py-2 text-xs text-zinc-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  <FontAwesomeIcon icon={faSpinner} spin className="h-3.5 w-3.5 text-emerald-400" />
                   Loading engine ({ENGINE_PRESETS.find((p) => p.id === enginePreset)?.name})...
                 </p>
               ) : engineStatus === 'error' ? (
@@ -1015,7 +1018,7 @@ export function App() {
             <section className="rounded-xl border border-zinc-800 bg-[#18191e] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-amber-400" />
+                  <FontAwesomeIcon icon={faWandMagicSparkles} className="h-3.5 w-3.5 text-amber-400" />
                   <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-300">
                     Game Review
                   </h2>
@@ -1023,34 +1026,35 @@ export function App() {
 
                 <div className="flex items-center gap-2">
                   {!reviewing && (
-                    <select
+                    <SelectDropdown
                       value={reviewDepth}
-                      onChange={(e) => setReviewDepth(Number(e.target.value))}
-                      className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-xs text-zinc-300"
+                      onChange={setReviewDepth}
+                      minMenuWidth="w-40"
                       title="Review depth per move"
-                    >
-                      <option value={10}>Fast (D10)</option>
-                      <option value={12}>Balanced (D12)</option>
-                      <option value={15}>Deep (D15)</option>
-                    </select>
+                      options={[
+                        { value: 10, label: 'Fast', badge: 'D10' },
+                        { value: 12, label: 'Balanced', badge: 'D12' },
+                        { value: 15, label: 'Deep', badge: 'D15' },
+                      ]}
+                    />
                   )}
 
                   {reviewing ? (
                     <button
                       type="button"
                       onClick={stopGameReview}
-                      className="flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500"
+                      className="flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500"
                     >
-                      <Square className="h-3 w-3 fill-current" />
+                      <FontAwesomeIcon icon={faStop} className="h-3 w-3" />
                       Stop
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={runGameReview}
-                      className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                      className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
                     >
-                      <Play className="h-3 w-3 fill-current" />
+                      <FontAwesomeIcon icon={faPlay} className="h-3 w-3" />
                       {hasReviewed ? 'Re-Analyze' : 'Analyze Game'}
                     </button>
                   )}
@@ -1250,12 +1254,12 @@ export function App() {
               >
                 {copiedFen ? (
                   <>
-                    <Check className="h-3 w-3 text-emerald-400" />
+                    <FontAwesomeIcon icon={faCheck} className="h-3 w-3 text-emerald-400" />
                     Copied
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3 w-3" />
+                    <FontAwesomeIcon icon={faCopy} className="h-3 w-3" />
                     FEN
                   </>
                 )}
