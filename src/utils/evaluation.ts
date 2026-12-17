@@ -70,6 +70,40 @@ function isMaterialSacrifice(fenBefore: string, uci: string): boolean {
 }
 
 /**
+ * Checks whether a UCI move captures a non-pawn piece for free (no legal recapture
+ * or net material gain >= 2 pawns).
+ */
+function isFreeCapture(fenBefore: string, uci: string): boolean {
+  try {
+    const chess = new Chess(fenBefore);
+    const from = uci.slice(0, 2) as Square;
+    const to = uci.slice(2, 4) as Square;
+    const promotion = uci.length > 4 ? uci[4] : undefined;
+    const target = chess.get(to);
+    if (!target || target.type === 'p') return false;
+
+    const capturedVal = PIECE_VALUES[target.type] ?? 0;
+    const movingPiece = chess.get(from);
+    const movingVal = movingPiece ? (PIECE_VALUES[movingPiece.type] ?? 0) : 0;
+
+    const move = chess.move({ from, to, promotion });
+    if (!move) return false;
+
+    const oppRecaptures = chess
+      .moves({ verbose: true })
+      .filter((m) => m.to === to);
+
+    if (oppRecaptures.length === 0) {
+      return capturedVal >= 2;
+    }
+
+    return capturedVal - movingVal >= 2;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Checks whether a played move (best or near-best) is Brilliant:
  * a true material sacrifice while maintaining a good position (sideWinAfter >= 50)
  * and not already completely crushing (sideWinBefore < 88).
@@ -194,8 +228,24 @@ export function classifyMove(
     return { classification: 'best', winLoss, cpLoss: 0 };
   }
 
+  const missedMate =
+    evalBefore?.mate !== undefined &&
+    ((color === 'w' && evalBefore.mate > 0) ||
+      (color === 'b' && evalBefore.mate < 0)) &&
+    (evalAfter?.mate === undefined ||
+      (color === 'w' ? evalAfter.mate <= 0 : evalAfter.mate >= 0));
+
+  const missedFreeCapture =
+    Boolean(fenBefore && bestMoveUci && uci !== bestMoveUci) &&
+    winLoss > 2 &&
+    isFreeCapture(fenBefore!, bestMoveUci!);
+
   let classification: MoveClassification;
-  if (winLoss <= 2) {
+  if (missedMate) {
+    classification = sideWinAfter < 50 ? 'blunder' : 'mistake';
+  } else if (missedFreeCapture && winLoss <= 28) {
+    classification = 'mistake';
+  } else if (winLoss <= 2) {
     classification = 'excellent';
   } else if (winLoss <= 10 && fenBefore && isTrickyMove(fenBefore, uci)) {
     classification = 'tricky';
@@ -203,7 +253,7 @@ export function classifyMove(
     classification = 'good';
   } else if (winLoss <= 10) {
     classification = 'inaccuracy';
-  } else if (winLoss <= 20) {
+  } else if (winLoss <= 28) {
     classification = 'mistake';
   } else {
     classification = 'blunder';
