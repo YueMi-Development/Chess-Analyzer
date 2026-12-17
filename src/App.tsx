@@ -559,6 +559,10 @@ export function App() {
 
   // Determine which eval to show in EvalBar
   const displayedEval = useMemo(() => {
+    // Keep eval bar stable at 50% (0.0) on move 0 from the standard starting position
+    if (currentPly === 0 && !exploreFen && initialFen === STARTING_FEN) {
+      return { cp: 0, mate: undefined };
+    }
     if (liveLines.length > 0 && engineEnabled) {
       return {
         cp: liveLines[0].scoreCp,
@@ -569,7 +573,7 @@ export function App() {
       return currentMove.evalAfter;
     }
     return { cp: 0, mate: undefined };
-  }, [liveLines, engineEnabled, exploreFen, currentMove]);
+  }, [currentPly, exploreFen, initialFen, liveLines, engineEnabled, currentMove]);
 
   // Arrows on board from live Stockfish lines (only shown once full target depth completes)
   const boardArrows = useMemo(() => {
