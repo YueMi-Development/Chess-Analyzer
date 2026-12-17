@@ -16,20 +16,10 @@ const PIECE_VALUES: Record<string, number> = {
 };
 
 /**
- * Checks whether a played best move is a true material sacrifice:
- * - Position wasn't already completely crushing (sideWinBefore < 88)
- * - Either the moved piece OR another non-pawn piece left en prise can be legally
- *   captured by the opponent for a net material loss (even after best recapture),
- *   while maintaining a good position (sideWinAfter >= 50).
+ * Checks whether a played move leaves a non-pawn piece en prise (direct or elsewhere)
+ * for a net material loss.
  */
-function isTacticalBrilliant(
-  fenBefore: string,
-  uci: string,
-  _color: 'w' | 'b',
-  sideWinBefore: number,
-  sideWinAfter: number
-): boolean {
-  if (sideWinBefore >= 88 || sideWinAfter < 50) return false;
+function isMaterialSacrifice(fenBefore: string, uci: string): boolean {
   try {
     const chess = new Chess(fenBefore);
     const from = uci.slice(0, 2) as Square;
@@ -46,7 +36,6 @@ function isTacticalBrilliant(
     const move = chess.move({ from, to, promotion });
     if (!move) return false;
 
-    // Check all legal opponent captures of any non-pawn piece on the board
     const oppCaptures = chess
       .moves({ verbose: true })
       .filter((m) => m.captured && m.captured !== 'p');
@@ -75,6 +64,51 @@ function isTacticalBrilliant(
     }
 
     return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether a played move (best or near-best) is Brilliant:
+ * a true material sacrifice while maintaining a good position (sideWinAfter >= 50)
+ * and not already completely crushing (sideWinBefore < 88).
+ */
+function isTacticalBrilliant(
+  fenBefore: string,
+  uci: string,
+  sideWinBefore: number,
+  sideWinAfter: number
+): boolean {
+  if (sideWinBefore >= 88 || sideWinAfter < 50) return false;
+  return isMaterialSacrifice(fenBefore, uci);
+}
+
+/**
+ * Checks whether a move between Good and Inaccuracy is Tricky (!?):
+ * either a material sacrifice or creates a concrete threat (check or attacking a higher-value/undefended piece).
+ */
+function isTrickyMove(fenBefore: string, uci: string): boolean {
+  if (isMaterialSacrifice(fenBefore, uci)) return true;
+  try {
+    const chess = new Chess(fenBefore);
+    const from = uci.slice(0, 2) as Square;
+    const to = uci.slice(2, 4) as Square;
+    const promotion = uci.length > 4 ? uci[4] : undefined;
+    const move = chess.move({ from, to, promotion });
+    if (!move) return false;
+
+    if (move.san.includes('+')) return true;
+
+    // Check if the moved piece now threatens a valuable opponent piece (N/B/R/Q)
+    const parts = chess.fen().split(' ');
+    parts[1] = move.color; // Flip turn to see what the moved piece attacks
+    const sameSideChess = new Chess(parts.join(' '));
+    const threats = sameSideChess
+      .moves({ square: to, verbose: true })
+      .filter((m) => m.captured && m.captured !== 'p');
+
+    return threats.length > 0;
   } catch {
     return false;
   }
@@ -147,19 +181,24 @@ export function classifyMove(
     color === 'w' ? cpBefore - cpAfter : cpAfter - cpBefore
   );
 
+  // Brilliant: between Best and Great/Excellent (best move or winLoss <= 2) with a true sacrifice
+  if (
+    fenBefore &&
+    ((bestMoveUci && uci === bestMoveUci) || winLoss <= 2) &&
+    isTacticalBrilliant(fenBefore, uci, sideWinBefore, sideWinAfter)
+  ) {
+    return { classification: 'brilliant', winLoss, cpLoss: bestMoveUci && uci === bestMoveUci ? 0 : cpLoss };
+  }
+
   if (bestMoveUci && uci === bestMoveUci) {
-    if (
-      fenBefore &&
-      isTacticalBrilliant(fenBefore, uci, color, sideWinBefore, sideWinAfter)
-    ) {
-      return { classification: 'brilliant', winLoss, cpLoss: 0 };
-    }
     return { classification: 'best', winLoss, cpLoss: 0 };
   }
 
   let classification: MoveClassification;
   if (winLoss <= 2) {
     classification = 'excellent';
+  } else if (winLoss <= 10 && fenBefore && isTrickyMove(fenBefore, uci)) {
+    classification = 'tricky';
   } else if (winLoss <= 5) {
     classification = 'good';
   } else if (winLoss <= 10) {
@@ -179,6 +218,7 @@ export function computeGameAccuracy(moves: AnalyzedMove[]): GameAccuracy {
     best: 0,
     excellent: 0,
     good: 0,
+    tricky: 0,
     inaccuracy: 0,
     mistake: 0,
     blunder: 0,
@@ -259,6 +299,14 @@ export const CLASSIFICATION_META: Record<
     bg: 'bg-sky-500/20 border-sky-500/40',
     squareRing: 'ring-3 ring-inset ring-green-400',
     icon: `${iconBase}/good.svg`,
+  },
+  tricky: {
+    label: 'Tricky',
+    symbol: '!?',
+    color: 'text-purple-400',
+    bg: 'bg-purple-500/20 border-purple-500/40',
+    squareRing: 'ring-3 ring-inset ring-purple-400',
+    icon: `${iconBase}/tricky.svg`,
   },
   book: {
     label: 'Book',

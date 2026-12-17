@@ -1098,6 +1098,10 @@ export function App() {
                         <img src={CLASSIFICATION_META.best.icon} alt="Best" className="h-3.5 w-3.5" />
                         {accuracy.counts.w.best}
                       </span>
+                      <span className="flex items-center gap-1" title="Tricky">
+                        <img src={CLASSIFICATION_META.tricky.icon} alt="Tricky" className="h-3.5 w-3.5" />
+                        {accuracy.counts.w.tricky}
+                      </span>
                       <span className="flex items-center gap-1" title="Inaccuracy">
                         <img src={CLASSIFICATION_META.inaccuracy.icon} alt="Inaccuracy" className="h-3.5 w-3.5" />
                         {accuracy.counts.w.inaccuracy}
@@ -1127,6 +1131,10 @@ export function App() {
                       <span className="flex items-center gap-1" title="Best">
                         <img src={CLASSIFICATION_META.best.icon} alt="Best" className="h-3.5 w-3.5" />
                         {accuracy.counts.b.best}
+                      </span>
+                      <span className="flex items-center gap-1" title="Tricky">
+                        <img src={CLASSIFICATION_META.tricky.icon} alt="Tricky" className="h-3.5 w-3.5" />
+                        {accuracy.counts.b.tricky}
                       </span>
                       <span className="flex items-center gap-1" title="Inaccuracy">
                         <img src={CLASSIFICATION_META.inaccuracy.icon} alt="Inaccuracy" className="h-3.5 w-3.5" />

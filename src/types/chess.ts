@@ -3,6 +3,7 @@ export type MoveClassification =
   | 'best'
   | 'excellent'
   | 'good'
+  | 'tricky'
   | 'inaccuracy'
   | 'mistake'
   | 'blunder'
