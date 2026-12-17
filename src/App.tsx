@@ -30,18 +30,27 @@ import {
   pvToSan,
   type EnginePresetId,
 } from './engine/stockfishEngine';
-import type { AnalyzedMove, EngineLine, GameMetadata } from './types/chess';
+import type {
+  AnalyzedMove,
+  EngineLine,
+  GameMetadata,
+  MoveClassification,
+} from './types/chess';
 import {
   CLASSIFICATION_META,
   classifyMove,
   computeGameAccuracy,
 } from './utils/evaluation';
 import { STARTING_FEN, parseFenPosition, parsePgnGame } from './utils/gameParser';
+import { getBookOpening, isBookPosition } from './utils/openingBook';
 import { playMoveSound } from './utils/sound';
 
 export function App() {
   const engineRef = useRef<StockfishEngine | null>(null);
   const reviewAbortRef = useRef(false);
+  const fenEvalCacheRef = useRef<
+    Map<string, { cp?: number; mate?: number; bestUci?: string; lines: EngineLine[] }>
+  >(new Map());
 
   // Game state
   const [initialFen, setInitialFen] = useState<string>(STARTING_FEN);
@@ -60,6 +69,8 @@ export function App() {
     from: string;
     to: string;
   } | null>(null);
+  const [exploreClassification, setExploreClassification] =
+    useState<MoveClassification | undefined>(undefined);
 
   // UI & Engine settings
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
@@ -146,6 +157,12 @@ export function App() {
     return { from: currentMove.from, to: currentMove.to };
   }, [exploreFen, exploreLastMove, currentMove]);
 
+  const activeOpening = useMemo(() => {
+    if (metadata.opening) return metadata.opening;
+    const book = getBookOpening(activeFen);
+    return book ? `${book.eco}: ${book.name}` : undefined;
+  }, [metadata.opening, activeFen]);
+
   // Run live Stockfish analysis whenever activeFen changes (and not in batch review)
   useEffect(() => {
     if (!engineEnabled || reviewing || !engineRef.current || engineStatus !== 'ready') {
@@ -164,12 +181,78 @@ export function App() {
           onUpdate: (lines) => {
             if (!cancelled) {
               setLiveLines(lines);
+              const top = lines[0];
+              if (top && top.depth >= 8) {
+                fenEvalCacheRef.current.set(activeFen, {
+                  cp: top.scoreCp,
+                  mate: top.scoreMate,
+                  bestUci: top.pv[0],
+                  lines,
+                });
+              }
             }
           },
         });
         if (!cancelled) {
           setLiveLines(finalLines);
           setIsSearching(false);
+
+          const top = finalLines[0];
+          if (top) {
+            const evalData = {
+              cp: top.scoreCp,
+              mate: top.scoreMate,
+              bestUci: top.pv[0],
+              lines: finalLines,
+            };
+            fenEvalCacheRef.current.set(activeFen, evalData);
+
+            // Auto-classify the current move if we have evalBefore (either on the move or in cache)
+            if (!exploreFen && currentPly > 0) {
+              const evalAfter = { cp: top.scoreCp, mate: top.scoreMate };
+              setMoves((prev) => {
+                const idx = currentPly - 1;
+                const target = prev[idx];
+                if (!target || target.classification) {
+                  return prev;
+                }
+                const cachedBefore = fenEvalCacheRef.current.get(target.fenBefore);
+                const evalBefore =
+                  target.evalBefore ??
+                  (cachedBefore
+                    ? { cp: cachedBefore.cp, mate: cachedBefore.mate }
+                    : undefined);
+                const bestMoveUci = target.bestMoveUci ?? cachedBefore?.bestUci;
+                if (!evalBefore) {
+                  return prev;
+                }
+
+                const bestMoveSan = bestMoveUci
+                  ? pvToSan(target.fenBefore, [bestMoveUci], 1)[0]
+                  : undefined;
+                const { classification, cpLoss } = classifyMove(
+                  target.color,
+                  target.uci,
+                  bestMoveUci,
+                  evalBefore,
+                  evalAfter,
+                  target.fenAfter
+                );
+                const next = [...prev];
+                next[idx] = {
+                  ...target,
+                  evalBefore,
+                  evalAfter,
+                  bestMoveUci,
+                  bestMoveSan,
+                  cpLoss,
+                  classification,
+                  lines: finalLines,
+                };
+                return next;
+              });
+            }
+          }
         }
       } catch {
         if (!cancelled) {
@@ -248,18 +331,55 @@ export function App() {
         else playMoveSound('move');
       }
 
+      const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
+
       // If user played the exact next main-line move while not exploring, advance ply
       if (!exploreFen && currentPly < moves.length) {
         const nextMain = moves[currentPly];
-        const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
         if (nextMain && nextMain.uci === uci) {
           setCurrentPly(currentPly + 1);
           return true;
         }
       }
 
-      setExploreFen(chess.fen());
+      // If on a manual board (not an imported game) or at the end of the move list, record into moves
+      const isManualBoard = !metadata.source || metadata.source === 'fen';
+      if (!exploreFen && (currentPly === moves.length || isManualBoard)) {
+        const nextFen = chess.fen();
+        const topLine = liveLines[0];
+        const evalBefore = topLine
+          ? { cp: topLine.scoreCp, mate: topLine.scoreMate }
+          : undefined;
+        const bestMoveUci = topLine?.pv[0];
+        const fenParts = activeFen.split(' ');
+        const moveNumber =
+          parseInt(fenParts[5] || '1', 10) || Math.floor(currentPly / 2) + 1;
+        const isBook = isBookPosition(nextFen);
+
+        const newMove: AnalyzedMove = {
+          ply: currentPly + 1,
+          moveNumber,
+          color: move.color,
+          san: move.san,
+          uci,
+          from: move.from,
+          to: move.to,
+          fenBefore: activeFen,
+          fenAfter: nextFen,
+          evalBefore,
+          bestMoveUci,
+          classification: isBook ? 'book' : undefined,
+        };
+
+        setMoves((prev) => [...prev.slice(0, currentPly), newMove]);
+        setCurrentPly(currentPly + 1);
+        return true;
+      }
+
+      const nextFen = chess.fen();
+      setExploreFen(nextFen);
       setExploreLastMove({ from: move.from, to: move.to });
+      setExploreClassification(isBookPosition(nextFen) ? 'book' : undefined);
       return true;
     } catch {
       return false;
@@ -376,7 +496,8 @@ export function App() {
             m.uci,
             before.bestUci,
             evalBefore,
-            evalAfter
+            evalAfter,
+            m.fenAfter
           );
 
           return {
@@ -512,9 +633,9 @@ export function App() {
                   {engineName} • Client-Side
                 </span>
               </div>
-              {metadata.opening && (
+              {activeOpening && (
                 <p className="text-[11px] text-zinc-400 truncate max-w-xs sm:max-w-md">
-                  {metadata.opening}
+                  {activeOpening}
                 </p>
               )}
             </div>
@@ -597,7 +718,9 @@ export function App() {
                 orientation={orientation}
                 lastMove={activeLastMove}
                 arrows={boardArrows}
-                classification={!exploreFen ? currentMove?.classification : undefined}
+                classification={
+                  !exploreFen ? currentMove?.classification : exploreClassification
+                }
                 onMove={handleBoardMove}
               />
             </div>

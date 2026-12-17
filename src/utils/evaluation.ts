@@ -3,6 +3,7 @@ import type {
   GameAccuracy,
   MoveClassification,
 } from '../types/chess';
+import { isBookPosition } from './openingBook';
 
 /**
  * Converts a centipawn score (White's perspective) to White's win probability [0, 100].
@@ -41,8 +42,13 @@ export function classifyMove(
   uci: string,
   bestMoveUci: string | undefined,
   evalBefore: { cp?: number; mate?: number } | undefined,
-  evalAfter: { cp?: number; mate?: number } | undefined
+  evalAfter: { cp?: number; mate?: number } | undefined,
+  fenAfter?: string
 ): { classification: MoveClassification; winLoss: number; cpLoss: number } {
+  if (fenAfter && isBookPosition(fenAfter)) {
+    return { classification: 'book', winLoss: 0, cpLoss: 0 };
+  }
+
   const whiteWinBefore = evalToWinPercent(evalBefore);
   const whiteWinAfter = evalToWinPercent(evalAfter);
 

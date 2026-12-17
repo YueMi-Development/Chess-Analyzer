@@ -229,7 +229,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     src={showClassBadge.icon}
                     alt={showClassBadge.label}
                     title={showClassBadge.label}
-                    className="pointer-events-none absolute -top-1 -right-1 z-30 h-5 w-5 rounded-full shadow-md"
+                    className="pointer-events-none absolute top-0.5 right-0.5 z-30 h-5 w-5 rounded-full shadow-md ring-1 ring-black/50"
                   />
                 )}
               </div>
